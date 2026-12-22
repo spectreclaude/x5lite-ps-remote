@@ -1,0 +1,2285 @@
+diff --git a/android/app/build.gradle b/android/app/build.gradle
+index 61618b5..dc15186 100644
+--- a/android/app/build.gradle
++++ b/android/app/build.gradle
+@@ -25,11 +25,12 @@ android {
+     ndkVersion "28.2.13676358"
+ 
+     defaultConfig {
+-        applicationId "com.metallic.chiaki"
++        applicationId "com.x5lite.psremote"
+         minSdk 24
+-        targetSdk 35
+-        versionCode 12
+-        versionName chiakiVersion
++        targetSdk 34 // 35 would force edge-to-edge, which these layouts are not made for
++        versionCode 1
++        versionName "1.0.0-chiaki$chiakiVersion"
++        ndk { abiFilters "arm64-v8a" }
+         externalNativeBuild {
+             cmake {
+                 arguments "-DCHIAKI_ENABLE_TESTS=OFF",
+@@ -54,6 +55,7 @@ android {
+ 
+     buildFeatures {
+         viewBinding true
++        buildConfig true
+         prefab true
+     }
+ 
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index a9594cb..9b322d4 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -11,11 +11,10 @@
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+-    <uses-permission android:name="android.permission.VIBRATE" />
+-    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+ 
+     <application
+-        android:allowBackup="true"
++        android:allowBackup="false"
++        android:dataExtractionRules="@xml/data_extraction_rules"
+         android:icon="@mipmap/ic_launcher"
+         android:label="@string/app_name"
+         android:isGame="true"
+@@ -26,7 +25,7 @@
+         tools:ignore="GoogleAppIndexingWarning">
+ 
+         <provider
+-            android:authorities="com.metallic.chiaki.fileprovider"
++            android:authorities="${applicationId}.fileprovider"
+             android:name="androidx.core.content.FileProvider"
+             android:grantUriPermissions="true"
+             android:exported="false">
+@@ -37,7 +36,7 @@
+         </provider>
+ 
+         <activity android:name=".main.MainActivity"
+-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+             android:exported="true">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+@@ -48,27 +47,45 @@
+ 
+         <activity
+             android:name=".stream.StreamActivity"
++            android:screenOrientation="sensorLandscape"
+             android:theme="@style/StreamTheme"
+-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
+ 
+         <activity
+-            android:name=".settings.SettingsActivity" />
++            android:name=".settings.SettingsActivity"
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
++
++        <activity
++            android:name=".settings.ControllerTestActivity"
++            android:exported="false"
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
++
++        <activity
++            android:name=".settings.ButtonMappingActivity"
++            android:exported="false"
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
++
++        <activity
++            android:name=".regist.PsnAccountIdActivity"
++            android:exported="false"
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
++            android:windowSoftInputMode="adjustResize" />
+ 
+         <activity
+             android:name=".regist.RegistActivity"
+             android:theme="@style/MageTheme"
+-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+             android:windowSoftInputMode="adjustResize"/>
+ 
+         <activity
+             android:name=".regist.RegistExecuteActivity"
+             android:theme="@style/MageTheme"
+-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
+ 
+         <activity
+             android:name=".manualconsole.EditManualConsoleActivity"
+             android:theme="@style/MageTheme"
+-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />
++            android:configChanges="keyboard|keyboardHidden|navigation|touchscreen|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
+     </application>
+ 
+ </manifest>
+\ No newline at end of file
+diff --git a/android/app/src/main/java/com/metallic/chiaki/common/LogManager.kt b/android/app/src/main/java/com/metallic/chiaki/common/LogManager.kt
+index 22c4c0c..fe8b7c3 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/common/LogManager.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/common/LogManager.kt
+@@ -3,13 +3,14 @@
+ package com.metallic.chiaki.common
+ 
+ import android.content.Context
++import com.metallic.chiaki.BuildConfig
+ import java.io.File
+ import java.io.FilenameFilter
+ import java.text.SimpleDateFormat
+ import java.util.*
+ import java.util.regex.Pattern
+ 
+-val fileProviderAuthority = "com.metallic.chiaki.fileprovider"
++val fileProviderAuthority = "${BuildConfig.APPLICATION_ID}.fileprovider"
+ private const val baseDirName = "session_logs" // must be in sync with filepaths.xml
+ private val dateFormat = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US)
+ private const val filePrefix = "chiaki_session_"
+diff --git a/android/app/src/main/java/com/metallic/chiaki/common/Preferences.kt b/android/app/src/main/java/com/metallic/chiaki/common/Preferences.kt
+index e1d57ad..9d80236 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/common/Preferences.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/common/Preferences.kt
+@@ -7,6 +7,8 @@ import android.content.SharedPreferences
+ import androidx.annotation.StringRes
+ import androidx.preference.PreferenceManager
+ import com.metallic.chiaki.R
++import com.metallic.chiaki.input.AxisMode
++import com.metallic.chiaki.input.ButtonMapping
+ import com.metallic.chiaki.lib.Codec
+ import com.metallic.chiaki.lib.ConnectVideoProfile
+ import com.metallic.chiaki.lib.VideoFPSPreset
+@@ -76,17 +78,17 @@ class Preferences(context: Context)
+ 
+ 	val rumbleEnabledKey get() = resources.getString(R.string.preferences_rumble_enabled_key)
+ 	var rumbleEnabled
+-		get() = sharedPreferences.getBoolean(rumbleEnabledKey, true)
++		get() = sharedPreferences.getBoolean(rumbleEnabledKey, false)
+ 		set(value) { sharedPreferences.edit().putBoolean(rumbleEnabledKey, value).apply() }
+ 
+ 	val motionEnabledKey get() = resources.getString(R.string.preferences_motion_enabled_key)
+ 	var motionEnabled
+-		get() = sharedPreferences.getBoolean(motionEnabledKey, true)
++		get() = sharedPreferences.getBoolean(motionEnabledKey, false)
+ 		set(value) { sharedPreferences.edit().putBoolean(motionEnabledKey, value).apply() }
+ 
+ 	val buttonHapticEnabledKey get() = resources.getString(R.string.preferences_button_haptic_enabled_key)
+ 	var buttonHapticEnabled
+-		get() = sharedPreferences.getBoolean(buttonHapticEnabledKey, true)
++		get() = sharedPreferences.getBoolean(buttonHapticEnabledKey, false)
+ 		set(value) { sharedPreferences.edit().putBoolean(buttonHapticEnabledKey, value).apply() }
+ 
+ 	val logVerboseKey get() = resources.getString(R.string.preferences_log_verbose_key)
+@@ -99,6 +101,19 @@ class Preferences(context: Context)
+ 		get() = sharedPreferences.getBoolean(swapCrossMoonKey, false)
+ 		set(value) { sharedPreferences.edit().putBoolean(swapCrossMoonKey, value).apply() }
+ 
++	var buttonMapping: ButtonMapping
++		get() = ButtonMapping.parse(sharedPreferences.getString("button_mapping", null))
++		set(value) { sharedPreferences.edit().putString("button_mapping", value.serialize()).apply() }
++
++	var axisMode: AxisMode
++		get() = sharedPreferences.getString("axis_mode", null).let { value -> AxisMode.values().firstOrNull { it.value == value } } ?: AxisMode.AUTO
++		set(value) { sharedPreferences.edit().putString("axis_mode", value.value).apply() }
++
++	val hideControlsWithPadKey get() = resources.getString(R.string.preferences_hide_controls_with_pad_key)
++	var hideControlsWithPad
++		get() = sharedPreferences.getBoolean(hideControlsWithPadKey, true)
++		set(value) { sharedPreferences.edit().putBoolean(hideControlsWithPadKey, value).apply() }
++
+ 	val resolutionKey get() = resources.getString(R.string.preferences_resolution_key)
+ 	var resolution
+ 		get() = sharedPreferences.getString(resolutionKey, resolutionDefault.value)?.let { value ->
+diff --git a/android/app/src/main/java/com/metallic/chiaki/input/AxisLayout.kt b/android/app/src/main/java/com/metallic/chiaki/input/AxisLayout.kt
+new file mode 100644
+index 0000000..17c709b
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/input/AxisLayout.kt
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.input
++
++import android.view.MotionEvent
++
++enum class AxisMode(val value: String, val label: String)
++{
++	AUTO("auto", "자동 (권장)"),
++	STANDARD("standard", "표준: 스틱 Z/RZ, 트리거 LT/RT"),
++	XINPUT("xinput", "대체 1: 스틱 RX/RY, 트리거 Z/RZ"),
++	RX_TRIGGERS("rx_triggers", "대체 2: 스틱 Z/RZ, 트리거 RX/RY")
++}
++
++/** Which Android axes carry the right stick and the triggers; pads without a key layout file differ here. */
++data class AxisLayout(val rightX: Int, val rightY: Int, val l2: List<Int>, val r2: List<Int>)
++{
++	companion object
++	{
++		private val standardL2 = listOf(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)
++		private val standardR2 = listOf(MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)
++		private val standard = AxisLayout(MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, standardL2, standardR2)
++		private val xinput = AxisLayout(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, listOf(MotionEvent.AXIS_Z), listOf(MotionEvent.AXIS_RZ))
++		private val rxTriggers = AxisLayout(MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, listOf(MotionEvent.AXIS_RX), listOf(MotionEvent.AXIS_RY))
++
++		/** @param axes the joystick axes the device declares */
++		fun detect(axes: Set<Int>, mode: AxisMode) = when(mode)
++		{
++			AxisMode.STANDARD -> standard
++			AxisMode.XINPUT -> xinput
++			AxisMode.RX_TRIGGERS -> rxTriggers
++			AxisMode.AUTO ->
++			{
++				val hasTriggers = (standardL2 + standardR2).any { it in axes }
++				val hasZ = MotionEvent.AXIS_Z in axes && MotionEvent.AXIS_RZ in axes
++				val hasRx = MotionEvent.AXIS_RX in axes && MotionEvent.AXIS_RY in axes
++				when
++				{
++					hasZ && hasRx && !hasTriggers -> xinput
++					hasRx && !hasZ -> standard.copy(rightX = MotionEvent.AXIS_RX, rightY = MotionEvent.AXIS_RY)
++					else -> standard
++				}
++			}
++		}
++	}
++}
++
++/** Normalizes one trigger axis to 0..255. */
++class TriggerAxis
++{
++	private var live = false
++
++	fun level(raw: Float, min: Float, max: Float): Int
++	{
++		// Axes that rest at -1 are still reported as 0 until they moved once. Don't take that as "half pressed".
++		if(raw != 0f)
++			live = true
++		if(!live)
++			return 0
++		val v = if(max > min) (raw - min) / (max - min) else raw
++		return if(v < 0.03f) 0 else (v.coerceAtMost(1f) * 255f + 0.5f).toInt()
++	}
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/input/ButtonMapping.kt b/android/app/src/main/java/com/metallic/chiaki/input/ButtonMapping.kt
+new file mode 100644
+index 0000000..33dd328
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/input/ButtonMapping.kt
+@@ -0,0 +1,155 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.input
++
++import android.view.KeyEvent
++import com.metallic.chiaki.lib.ControllerState
++
++/** Everything a physical pad button can be mapped to. */
++enum class PadAction(val id: String, val label: String, val mask: UInt)
++{
++	CROSS("cross", "× (엑스)", ControllerState.BUTTON_CROSS),
++	MOON("moon", "○ (동그라미)", ControllerState.BUTTON_MOON),
++	BOX("box", "□ (네모)", ControllerState.BUTTON_BOX),
++	PYRAMID("pyramid", "△ (세모)", ControllerState.BUTTON_PYRAMID),
++	DPAD_UP("up", "십자키 위", ControllerState.BUTTON_DPAD_UP),
++	DPAD_DOWN("down", "십자키 아래", ControllerState.BUTTON_DPAD_DOWN),
++	DPAD_LEFT("left", "십자키 왼쪽", ControllerState.BUTTON_DPAD_LEFT),
++	DPAD_RIGHT("right", "십자키 오른쪽", ControllerState.BUTTON_DPAD_RIGHT),
++	L1("l1", "L1", ControllerState.BUTTON_L1),
++	R1("r1", "R1", ControllerState.BUTTON_R1),
++	L2("l2", "L2", 0U),
++	R2("r2", "R2", 0U),
++	L3("l3", "L3 (왼쪽 스틱 누르기)", ControllerState.BUTTON_L3),
++	R3("r3", "R3 (오른쪽 스틱 누르기)", ControllerState.BUTTON_R3),
++	SHARE("share", "Create / Share", ControllerState.BUTTON_SHARE),
++	OPTIONS("options", "Options", ControllerState.BUTTON_OPTIONS),
++	PS("ps", "PS 버튼", ControllerState.BUTTON_PS),
++	TOUCHPAD("touchpad", "터치패드 클릭", ControllerState.BUTTON_TOUCHPAD);
++
++	companion object
++	{
++		fun fromId(id: String) = values().firstOrNull { it.id == id }
++	}
++}
++
++/**
++ * Physical button (Android key code) to PlayStation action.
++ *
++ * Analog triggers are treated as KEYCODE_BUTTON_L2/R2 and the HAT axes as KEYCODE_DPAD_*,
++ * no matter whether the pad reports them as key events or as axes.
++ *
++ * Holding [comboModifier] and pressing a key of [comboKeys] triggers that action instead.
++ */
++data class ButtonMapping(
++	val keys: Map<Int, PadAction>,
++	val comboModifier: Int?,
++	val comboKeys: Map<Int, PadAction>)
++{
++	fun keysFor(action: PadAction) = keys.filterValues { it == action }.keys.toList()
++	fun comboKeyFor(action: PadAction) = comboKeys.entries.firstOrNull { it.value == action }?.key
++
++	/** Assign [key] to [action]. If another action owned the key, that one gets the old keys of [action]. */
++	fun assign(action: PadAction, key: Int): ButtonMapping
++	{
++		val previousOwner = keys[key]
++		if(previousOwner == action)
++			return this
++		val oldKeys = keysFor(action)
++		val result = LinkedHashMap(keys)
++		oldKeys.forEach { result.remove(it) }
++		result[key] = action
++		if(previousOwner != null && keysFor(previousOwner).size == 1)
++			oldKeys.forEach { result[it] = previousOwner }
++		return copy(keys = result)
++	}
++
++	fun assignCombo(action: PadAction, key: Int): ButtonMapping
++	{
++		if(key == comboModifier)
++			return this
++		return copy(comboKeys = comboKeys.filter { it.key != key && it.value != action } + (key to action))
++	}
++
++	fun assignModifier(key: Int?) = copy(comboModifier = key, comboKeys = comboKeys.filterKeys { it != key })
++
++	fun serialize() =
++		keys.entries.joinToString(",") { "${it.key}=${it.value.id}" } +
++				"|" + (comboModifier?.toString() ?: "") +
++				"|" + comboKeys.entries.joinToString(",") { "${it.key}=${it.value.id}" }
++
++	companion object
++	{
++		val default = ButtonMapping(
++			keys = linkedMapOf(
++				KeyEvent.KEYCODE_BUTTON_A to PadAction.CROSS,
++				KeyEvent.KEYCODE_BUTTON_B to PadAction.MOON,
++				KeyEvent.KEYCODE_BUTTON_X to PadAction.BOX,
++				KeyEvent.KEYCODE_BUTTON_Y to PadAction.PYRAMID,
++				KeyEvent.KEYCODE_DPAD_UP to PadAction.DPAD_UP,
++				KeyEvent.KEYCODE_DPAD_DOWN to PadAction.DPAD_DOWN,
++				KeyEvent.KEYCODE_DPAD_LEFT to PadAction.DPAD_LEFT,
++				KeyEvent.KEYCODE_DPAD_RIGHT to PadAction.DPAD_RIGHT,
++				KeyEvent.KEYCODE_BUTTON_L1 to PadAction.L1,
++				KeyEvent.KEYCODE_BUTTON_R1 to PadAction.R1,
++				KeyEvent.KEYCODE_BUTTON_L2 to PadAction.L2,
++				KeyEvent.KEYCODE_BUTTON_R2 to PadAction.R2,
++				KeyEvent.KEYCODE_BUTTON_THUMBL to PadAction.L3,
++				KeyEvent.KEYCODE_BUTTON_THUMBR to PadAction.R3,
++				KeyEvent.KEYCODE_BUTTON_SELECT to PadAction.SHARE,
++				KeyEvent.KEYCODE_BACK to PadAction.SHARE, // some pads send View as BACK
++				KeyEvent.KEYCODE_BUTTON_START to PadAction.OPTIONS,
++				KeyEvent.KEYCODE_MENU to PadAction.OPTIONS, // some pads send Menu as MENU
++				KeyEvent.KEYCODE_BUTTON_MODE to PadAction.PS
++			),
++			// View+Menu is the X5 Lite's own mode switch, so stay away from that one.
++			comboModifier = KeyEvent.KEYCODE_BUTTON_SELECT,
++			comboKeys = linkedMapOf(
++				KeyEvent.KEYCODE_BUTTON_R1 to PadAction.PS,
++				KeyEvent.KEYCODE_BUTTON_L1 to PadAction.TOUCHPAD
++			)
++		)
++
++		fun parse(s: String?): ButtonMapping
++		{
++			val parts = s?.split("|") ?: return default
++			if(parts.size != 3)
++				return default
++			fun parseMap(m: String) = m.split(",").mapNotNull { entry ->
++				val kv = entry.split("=")
++				val key = kv.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
++				val action = kv.getOrNull(1)?.let { PadAction.fromId(it) } ?: return@mapNotNull null
++				key to action
++			}.toMap()
++			val keys = parseMap(parts[0])
++			if(keys.isEmpty())
++				return default
++			return ButtonMapping(keys, parts[1].toIntOrNull(), parseMap(parts[2]))
++		}
++
++		fun keyName(key: Int) = when(key)
++		{
++			KeyEvent.KEYCODE_BUTTON_A -> "A"
++			KeyEvent.KEYCODE_BUTTON_B -> "B"
++			KeyEvent.KEYCODE_BUTTON_X -> "X"
++			KeyEvent.KEYCODE_BUTTON_Y -> "Y"
++			KeyEvent.KEYCODE_DPAD_UP -> "십자키 위"
++			KeyEvent.KEYCODE_DPAD_DOWN -> "십자키 아래"
++			KeyEvent.KEYCODE_DPAD_LEFT -> "십자키 왼쪽"
++			KeyEvent.KEYCODE_DPAD_RIGHT -> "십자키 오른쪽"
++			KeyEvent.KEYCODE_BUTTON_L1 -> "L1"
++			KeyEvent.KEYCODE_BUTTON_R1 -> "R1"
++			KeyEvent.KEYCODE_BUTTON_L2 -> "L2"
++			KeyEvent.KEYCODE_BUTTON_R2 -> "R2"
++			KeyEvent.KEYCODE_BUTTON_THUMBL -> "L3"
++			KeyEvent.KEYCODE_BUTTON_THUMBR -> "R3"
++			KeyEvent.KEYCODE_BUTTON_SELECT -> "View"
++			KeyEvent.KEYCODE_BACK -> "뒤로(BACK)"
++			KeyEvent.KEYCODE_BUTTON_START -> "Menu"
++			KeyEvent.KEYCODE_MENU -> "메뉴(MENU)"
++			KeyEvent.KEYCODE_BUTTON_MODE -> "Home"
++			else -> "버튼 $key"
++		}
++	}
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/input/GamepadMonitor.kt b/android/app/src/main/java/com/metallic/chiaki/input/GamepadMonitor.kt
+new file mode 100644
+index 0000000..75565e5
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/input/GamepadMonitor.kt
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.input
++
++import android.content.Context
++import android.hardware.input.InputManager
++import android.os.Handler
++import android.os.Looper
++import android.view.InputDevice
++
++/** Watches pads being plugged in and out. */
++class GamepadMonitor(
++	context: Context,
++	private val onRemoved: (deviceId: Int) -> Unit,
++	private val onConnectedChanged: (connected: Boolean) -> Unit): InputManager.InputDeviceListener
++{
++	private val inputManager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
++
++	var connected = queryConnected()
++		private set
++
++	init
++	{
++		inputManager.registerInputDeviceListener(this, Handler(Looper.getMainLooper()))
++	}
++
++	fun dispose() = inputManager.unregisterInputDeviceListener(this)
++
++	private fun queryConnected() = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.isExternalGamepad == true }
++
++	private fun update()
++	{
++		val now = queryConnected()
++		if(now == connected)
++			return
++		connected = now
++		onConnectedChanged(now)
++	}
++
++	override fun onInputDeviceAdded(deviceId: Int) = update()
++	override fun onInputDeviceChanged(deviceId: Int) = update()
++	override fun onInputDeviceRemoved(deviceId: Int)
++	{
++		onRemoved(deviceId)
++		update()
++	}
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/input/PadMapper.kt b/android/app/src/main/java/com/metallic/chiaki/input/PadMapper.kt
+new file mode 100644
+index 0000000..02c1a78
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/input/PadMapper.kt
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.input
++
++/**
++ * Turns the state of the physical buttons into PlayStation buttons, including the combos.
++ * Contains no Android calls so it can be unit tested. Must be used from one thread only.
++ *
++ * The combo modifier (View by default) has its own action too (Create). To keep that usable,
++ * a short tap sends it on release and a long press sends it for as long as it is held. While a
++ * combo is used, it is not sent at all.
++ */
++class PadMapper(
++	private val mapping: ButtonMapping,
++	private val schedule: (delayMs: Long, block: () -> Unit) -> Unit,
++	private val changed: () -> Unit)
++{
++	companion object
++	{
++		const val PRESSED_THRESHOLD = 100 // 0..255, for analog triggers used as buttons
++		const val MODIFIER_HOLD_MS = 400L
++		const val MODIFIER_TAP_MS = 100L
++	}
++
++	private enum class Modifier { IDLE, PENDING, HELD, USED }
++
++	private val levels = LinkedHashMap<Int, Int>()
++	private val swallowed = HashSet<Int>()
++	private val activeCombos = LinkedHashMap<Int, PadAction>()
++	private val modifierKey = mapping.comboModifier.takeIf { mapping.comboKeys.isNotEmpty() }
++	private var modifier = Modifier.IDLE
++	private var modifierTap = false
++	private var generation = 0
++
++	var buttons: UInt = 0U
++		private set
++	var l2: Int = 0
++		private set
++	var r2: Int = 0
++		private set
++
++	private fun isDown(key: Int) = (levels[key] ?: 0) >= PRESSED_THRESHOLD
++
++	/** @param level 0 (released) to 255 (fully pressed) */
++	fun set(key: Int, level: Int)
++	{
++		if((levels[key] ?: 0) == level)
++			return
++		val was = isDown(key)
++		if(level == 0)
++			levels.remove(key)
++		else
++			levels[key] = level
++		val down = isDown(key)
++
++		if(key == modifierKey)
++		{
++			if(down && !was)
++			{
++				modifier = Modifier.PENDING
++				modifierTap = false
++				val g = ++generation
++				schedule(MODIFIER_HOLD_MS) {
++					if(g == generation && modifier == Modifier.PENDING)
++					{
++						modifier = Modifier.HELD
++						update()
++					}
++				}
++			}
++			else if(!down && was)
++			{
++				if(modifier == Modifier.PENDING)
++				{
++					modifierTap = true
++					val g = ++generation
++					schedule(MODIFIER_TAP_MS) {
++						if(g == generation)
++						{
++							modifierTap = false
++							update()
++						}
++					}
++				}
++				modifier = Modifier.IDLE
++				activeCombos.clear()
++			}
++		}
++		else if(down && !was && modifier != Modifier.IDLE)
++		{
++			mapping.comboKeys[key]?.let {
++				activeCombos[key] = it
++				swallowed.add(key)
++				modifier = Modifier.USED
++			}
++		}
++		else if(!down && was)
++			activeCombos.remove(key)
++
++		if(level == 0)
++			swallowed.remove(key)
++		update()
++	}
++
++	/** Release everything, e.g. when the pad was unplugged. */
++	fun reset()
++	{
++		generation++
++		levels.clear()
++		swallowed.clear()
++		activeCombos.clear()
++		modifier = Modifier.IDLE
++		modifierTap = false
++		update()
++	}
++
++	private fun update()
++	{
++		var buttons = 0U
++		var l2 = 0
++		var r2 = 0
++		fun apply(action: PadAction?, level: Int)
++		{
++			when(action)
++			{
++				null -> {}
++				PadAction.L2 -> l2 = maxOf(l2, level)
++				PadAction.R2 -> r2 = maxOf(r2, level)
++				else -> if(level >= PRESSED_THRESHOLD) buttons = buttons or action.mask
++			}
++		}
++		for((key, level) in levels)
++		{
++			if(key in swallowed || (key == modifierKey && modifier != Modifier.HELD))
++				continue
++			apply(mapping.keys[key], level)
++		}
++		if(modifierTap)
++			apply(mapping.keys[modifierKey], 255)
++		activeCombos.values.forEach { apply(it, 255) }
++
++		if(buttons == this.buttons && l2 == this.l2 && r2 == this.r2)
++			return
++		this.buttons = buttons
++		this.l2 = l2
++		this.r2 = r2
++		changed()
++	}
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/input/PadReader.kt b/android/app/src/main/java/com/metallic/chiaki/input/PadReader.kt
+new file mode 100644
+index 0000000..d3fd714
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/input/PadReader.kt
+@@ -0,0 +1,136 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.input
++
++import android.os.Build
++import android.view.InputDevice
++import android.view.KeyEvent
++import android.view.MotionEvent
++
++val InputDevice.isGamepad get() = !isVirtual &&
++	(supportsSource(InputDevice.SOURCE_GAMEPAD) || supportsSource(InputDevice.SOURCE_JOYSTICK))
++
++/** A pad that is plugged in or paired, as opposed to some built-in device that claims to be one. */
++val InputDevice.isExternalGamepad get() = isGamepad && (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || isExternal)
++
++/**
++ * Reads the raw Android events of a pad. Buttons, HAT and triggers all come out of [onKey] as
++ * (Android key code, level 0..255), sticks out of [onSticks] as -1..1.
++ */
++class PadReader(
++	private val axisMode: AxisMode,
++	private val onKey: (key: Int, level: Int) -> Unit,
++	private val onSticks: (lx: Float, ly: Float, rx: Float, ry: Float) -> Unit)
++{
++	private class Device(val layout: AxisLayout)
++	{
++		val triggers = HashMap<Int, TriggerAxis>()
++	}
++
++	private val devices = HashMap<Int, Device>()
++	private val keyLevels = HashMap<Int, Int>()
++	private val axisLevels = HashMap<Int, Int>()
++	private val analogTriggers = HashSet<Int>()
++
++	fun hasSeen(deviceId: Int) = deviceId in devices
++
++	fun reset()
++	{
++		devices.clear()
++		keyLevels.clear()
++		axisLevels.clear()
++		analogTriggers.clear()
++	}
++
++	private fun device(event: MotionEvent) = devices.getOrPut(event.deviceId) {
++		val axes = event.device?.motionRanges
++			?.filter { it.isFromSource(InputDevice.SOURCE_JOYSTICK) }
++			?.map { it.axis }?.toSet() ?: setOf()
++		Device(AxisLayout.detect(axes, axisMode))
++	}
++
++	private fun emit(key: Int)
++	{
++		val axis = axisLevels[key] ?: 0
++		// Pads that have a real analog trigger often send a key event as well. The key would turn
++		// every slight touch into a full press, so it is ignored once the axis is known to work.
++		val level = if(key in analogTriggers) axis else maxOf(axis, keyLevels[key] ?: 0)
++		onKey(key, level)
++	}
++
++	fun handleKey(event: KeyEvent): Boolean
++	{
++		if(event.flags and KeyEvent.FLAG_FALLBACK != 0)
++			return false
++		val key = event.keyCode
++		val device = event.device
++		val accepted = when(key)
++		{
++			KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_POWER,
++			KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> false
++			// some pads deliver the d-pad through a separate, keyboard-like device
++			KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
++			KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> device?.isVirtual == false
++			else -> KeyEvent.isGamepadButton(key) || device?.isGamepad == true
++		}
++		if(!accepted)
++			return false
++		val level = when(event.action)
++		{
++			KeyEvent.ACTION_DOWN -> 255
++			KeyEvent.ACTION_UP -> 0
++			else -> return false
++		}
++		if(event.repeatCount > 0)
++			return true
++		// remember the device so its removal releases the buttons, even if it never sent an axis
++		if(device != null && device.id !in devices)
++			devices[device.id] = Device(AxisLayout.detect(
++				device.motionRanges.filter { it.isFromSource(InputDevice.SOURCE_JOYSTICK) }.map { it.axis }.toSet(), axisMode))
++		keyLevels[key] = level
++		emit(key)
++		return true
++	}
++
++	fun handleMotion(event: MotionEvent): Boolean
++	{
++		if(!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.actionMasked != MotionEvent.ACTION_MOVE)
++			return false
++		val device = device(event)
++
++		fun trigger(key: Int, axes: List<Int>)
++		{
++			val level = axes.maxOf { axis ->
++				val range = event.device?.getMotionRange(axis, InputDevice.SOURCE_JOYSTICK)
++				device.triggers.getOrPut(axis) { TriggerAxis() }
++					.level(event.getAxisValue(axis), range?.min ?: 0f, range?.max ?: 1f)
++			}
++			if(level > 0)
++				analogTriggers.add(key)
++			axisLevels[key] = level
++			emit(key)
++		}
++		trigger(KeyEvent.KEYCODE_BUTTON_L2, device.layout.l2)
++		trigger(KeyEvent.KEYCODE_BUTTON_R2, device.layout.r2)
++
++		fun hat(key: Int, pressed: Boolean)
++		{
++			axisLevels[key] = if(pressed) 255 else 0
++			emit(key)
++		}
++		val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
++		val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
++		hat(KeyEvent.KEYCODE_DPAD_LEFT, hatX < -0.5f)
++		hat(KeyEvent.KEYCODE_DPAD_RIGHT, hatX > 0.5f)
++		hat(KeyEvent.KEYCODE_DPAD_UP, hatY < -0.5f)
++		hat(KeyEvent.KEYCODE_DPAD_DOWN, hatY > 0.5f)
++
++		onSticks(
++			event.getAxisValue(MotionEvent.AXIS_X),
++			event.getAxisValue(MotionEvent.AXIS_Y),
++			event.getAxisValue(device.layout.rightX),
++			event.getAxisValue(device.layout.rightY))
++		return true
++	}
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/input/PadUi.kt b/android/app/src/main/java/com/metallic/chiaki/input/PadUi.kt
+new file mode 100644
+index 0000000..004a64c
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/input/PadUi.kt
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.input
++
++import android.app.Activity
++import android.view.View
++import android.view.ViewGroup
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import com.google.android.material.button.MaterialButton
++
++/** Small helpers for the plain list-like screens that were added to this app. */
++class PadUi(private val activity: Activity, title: String)
++{
++	private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
++
++	val list = LinearLayout(activity).apply {
++		orientation = LinearLayout.VERTICAL
++		setPadding(dp(16), dp(16), dp(16), dp(32))
++	}
++
++	init
++	{
++		text(title, 24f)
++		activity.setContentView(ScrollView(activity).apply {
++			addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++		})
++	}
++
++	private fun <T: View> add(view: T, topMargin: Int): T
++	{
++		list.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
++			.also { it.topMargin = dp(topMargin) })
++		return view
++	}
++
++	fun text(text: String, size: Float = 16f, monospace: Boolean = false) = add(TextView(activity).apply {
++		this.text = text
++		textSize = size
++		setTextColor(0xffffffff.toInt())
++		if(monospace)
++			typeface = android.graphics.Typeface.MONOSPACE
++	}, 8)
++
++	fun button(text: String, onClick: () -> Unit) = add(MaterialButton(activity).apply {
++		this.text = text
++		isAllCaps = false
++		setOnClickListener { onClick() }
++	}, 4)
++
++	fun <T: View> view(view: T) = add(view, 8)
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/main/MainActivity.kt b/android/app/src/main/java/com/metallic/chiaki/main/MainActivity.kt
+index 6465527..b4d3cea 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/main/MainActivity.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/main/MainActivity.kt
+@@ -19,6 +19,7 @@ import com.metallic.chiaki.common.*
+ import com.metallic.chiaki.common.ext.putRevealExtra
+ import com.metallic.chiaki.common.ext.viewModelFactory
+ import com.metallic.chiaki.databinding.ActivityMainBinding
++import com.metallic.chiaki.lib.Codec
+ import com.metallic.chiaki.lib.ConnectInfo
+ import com.metallic.chiaki.lib.DiscoveryHost
+ import com.metallic.chiaki.manualconsole.EditManualConsoleActivity
+@@ -180,7 +181,9 @@ class MainActivity : AppCompatActivity()
+ 		if(registeredHost != null)
+ 		{
+ 			fun connect() {
+-				val connectInfo = ConnectInfo(host.isPS5, host.host, registeredHost.rpRegistKey, registeredHost.rpKey, Preferences(this).videoProfile)
++				// H265 is the default, but only the PS5 supports it
++				val videoProfile = Preferences(this).videoProfile.let { if(host.isPS5) it else it.copy(codec = Codec.CODEC_H264) }
++				val connectInfo = ConnectInfo(host.isPS5, host.host, registeredHost.rpRegistKey, registeredHost.rpKey, videoProfile)
+ 				Intent(this, StreamActivity::class.java).let {
+ 					it.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
+ 					startActivity(it)
+diff --git a/android/app/src/main/java/com/metallic/chiaki/regist/PsnAccountIdActivity.kt b/android/app/src/main/java/com/metallic/chiaki/regist/PsnAccountIdActivity.kt
+new file mode 100644
+index 0000000..7ebf21d
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/regist/PsnAccountIdActivity.kt
+@@ -0,0 +1,134 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++// Same procedure as scripts/psn-account-id.py of chiaki-ng.
++
++package com.metallic.chiaki.regist
++
++import android.content.ActivityNotFoundException
++import android.content.Intent
++import android.net.Uri
++import android.os.Bundle
++import android.text.InputType
++import android.util.Base64
++import android.widget.Button
++import android.widget.EditText
++import android.widget.TextView
++import androidx.appcompat.app.AppCompatActivity
++import com.metallic.chiaki.input.PadUi
++import org.json.JSONObject
++import java.net.HttpURLConnection
++import java.net.URL
++import kotlin.concurrent.thread
++
++/**
++ * Finds the PSN Account ID. The user signs in with their normal browser, so this app never gets to
++ * see the password. Only the address of the final page is pasted here. It contains a one-time code,
++ * which is sent to Sony only. The token received for it is used once and not stored.
++ */
++class PsnAccountIdActivity: AppCompatActivity()
++{
++	companion object
++	{
++		const val EXTRA_ACCOUNT_ID = "account_id"
++
++		// Public identifiers of the official Remote Play client, as used throughout chiaki-ng
++		private const val CLIENT_ID = "ba495a24-818c-472b-b12d-ff231c1b5745"
++		private const val CLIENT_SECRET = "mvaiZkRsAsI1IBkY"
++		private const val REDIRECT_URL = "https://remoteplay.dl.playstation.net/remoteplay/redirect"
++		private const val LOGIN_URL = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize" +
++				"?service_entity=urn:service-entity:psn&response_type=code&client_id=$CLIENT_ID" +
++				"&redirect_uri=$REDIRECT_URL&scope=psn:clientapp&request_locale=ko_KR&ui=pr&service_logo=ps" +
++				"&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal&"
++		private const val TOKEN_URL = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/token"
++
++		/** The numeric user id as 8 bytes, little endian */
++		fun accountIdBytes(userId: String): ByteArray
++		{
++			val id = userId.toULong()
++			return ByteArray(8) { (id shr (8 * it)).toByte() }
++		}
++	}
++
++	private lateinit var urlEditText: EditText
++	private lateinit var fetchButton: Button
++	private lateinit var statusText: TextView
++
++	override fun onCreate(savedInstanceState: Bundle?)
++	{
++		super.onCreate(savedInstanceState)
++		val ui = PadUi(this, "PSN 계정 ID 가져오기")
++		ui.text("비밀번호는 브라우저의 소니 로그인 페이지에만 입력합니다. 이 앱은 비밀번호를 받지 않습니다.")
++		ui.text("1. 아래 버튼을 눌러 브라우저에서 PSN에 로그인하세요.")
++		ui.button("브라우저에서 로그인") {
++			try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(LOGIN_URL))) }
++			catch(e: ActivityNotFoundException) { statusText.text = "브라우저 앱을 찾지 못했습니다." }
++		}
++		ui.text("2. 로그인이 끝나고 'redirect'라고만 나오는 페이지가 보이면, 주소창의 주소를 전부 복사하세요.")
++		ui.text("3. 이 화면으로 돌아와 아래 칸에 붙여넣고 버튼을 누르세요.")
++		urlEditText = ui.view(EditText(this).apply {
++			hint = "https://remoteplay.dl.playstation.net/..."
++			inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
++		})
++		fetchButton = ui.button("계정 ID 가져오기") { fetch() }
++		statusText = ui.text("")
++	}
++
++	private fun fetch()
++	{
++		val uri = Uri.parse(urlEditText.text.toString().trim())
++		val code = if(uri.isHierarchical) uri.getQueryParameter("code") else null
++		if(code.isNullOrEmpty())
++		{
++			statusText.text = "주소에 로그인 코드가 없습니다. 'redirect' 페이지의 주소를 처음부터 끝까지 복사했는지 확인하세요."
++			return
++		}
++		fetchButton.isEnabled = false
++		statusText.text = "확인하는 중..."
++		thread {
++			val result = runCatching {
++				val token = request(TOKEN_URL, "grant_type=authorization_code&code=${Uri.encode(code)}&redirect_uri=$REDIRECT_URL&")
++					.getString("access_token")
++				val userId = request("$TOKEN_URL/${Uri.encode(token)}", null).getString("user_id")
++				Base64.encodeToString(accountIdBytes(userId), Base64.NO_WRAP)
++			}
++			runOnUiThread {
++				if(isFinishing || isDestroyed)
++					return@runOnUiThread
++				result.onSuccess {
++					setResult(RESULT_OK, Intent().putExtra(EXTRA_ACCOUNT_ID, it))
++					finish()
++				}.onFailure {
++					fetchButton.isEnabled = true
++					statusText.text = "가져오지 못했습니다. 주소는 한 번만 쓸 수 있고 금방 만료됩니다. 1번부터 다시 해 보세요.\n(${it.message})"
++				}
++			}
++		}
++	}
++
++	private fun request(url: String, body: String?): JSONObject
++	{
++		val connection = URL(url).openConnection() as HttpURLConnection
++		try
++		{
++			connection.connectTimeout = 20000
++			connection.readTimeout = 20000
++			connection.setRequestProperty("Authorization",
++				"Basic " + Base64.encodeToString("$CLIENT_ID:$CLIENT_SECRET".toByteArray(), Base64.NO_WRAP))
++			if(body != null)
++			{
++				connection.requestMethod = "POST"
++				connection.doOutput = true
++				connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
++				connection.outputStream.use { it.write(body.toByteArray()) }
++			}
++			// The response code only. An exception from inputStream would put the URL, and with it the token, on screen.
++			if(connection.responseCode != 200)
++				throw IllegalStateException("소니 서버 응답 ${connection.responseCode}")
++			return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
++		}
++		finally
++		{
++			connection.disconnect()
++		}
++	}
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/regist/RegistActivity.kt b/android/app/src/main/java/com/metallic/chiaki/regist/RegistActivity.kt
+index 9190f9c..ce9de08 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/regist/RegistActivity.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/regist/RegistActivity.kt
+@@ -28,6 +28,7 @@ class RegistActivity: AppCompatActivity(), RevealActivity
+ 		private const val PIN_LENGTH = 8
+ 
+ 		private const val REQUEST_REGIST = 1
++		private const val REQUEST_ACCOUNT_ID = 2
+ 	}
+ 
+ 	private lateinit var viewModel: RegistViewModel
+@@ -50,6 +51,9 @@ class RegistActivity: AppCompatActivity(), RevealActivity
+ 		binding.broadcastCheckBox.isChecked = intent.getBooleanExtra(EXTRA_BROADCAST, true)
+ 
+ 		binding.registButton.setOnClickListener { doRegist() }
++		binding.psnAccountIdButton.setOnClickListener {
++			startActivityForResult(Intent(this, PsnAccountIdActivity::class.java), REQUEST_ACCOUNT_ID)
++		}
+ 
+ 		binding.ps4VersionRadioGroup.check(when(viewModel.ps4Version.value ?: RegistViewModel.ConsoleVersion.PS5) {
+ 			RegistViewModel.ConsoleVersion.PS5 -> R.id.ps5RadioButton
+@@ -144,5 +148,7 @@ class RegistActivity: AppCompatActivity(), RevealActivity
+ 		super.onActivityResult(requestCode, resultCode, data)
+ 		if(requestCode == REQUEST_REGIST && resultCode == RESULT_OK)
+ 			finish()
++		if(requestCode == REQUEST_ACCOUNT_ID && resultCode == RESULT_OK)
++			binding.psnIdEditText.setText(data?.getStringExtra(PsnAccountIdActivity.EXTRA_ACCOUNT_ID))
+ 	}
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/session/StreamInput.kt b/android/app/src/main/java/com/metallic/chiaki/session/StreamInput.kt
+index 822fe76..387676f 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/session/StreamInput.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/session/StreamInput.kt
+@@ -2,12 +2,16 @@ package com.metallic.chiaki.session
+ 
+ import android.content.Context
+ import android.hardware.*
++import android.os.Handler
++import android.os.Looper
+ import android.view.*
+ import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.LifecycleObserver
+ import androidx.lifecycle.LifecycleOwner
+ import androidx.lifecycle.OnLifecycleEvent
+ import com.metallic.chiaki.common.Preferences
++import com.metallic.chiaki.input.PadMapper
++import com.metallic.chiaki.input.PadReader
+ import com.metallic.chiaki.lib.ControllerState
+ 
+ class StreamInput(val context: Context, val preferences: Preferences)
+@@ -16,7 +20,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
+ 
+ 	val controllerState: ControllerState get()
+ 	{
+-		val controllerState = sensorControllerState or keyControllerState or motionControllerState
++		val controllerState = sensorControllerState or padControllerState
++		if(!motionEnabled)
++			return controllerState or touchControllerState
+ 
+ 		val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+ 		@Suppress("DEPRECATION")
+@@ -33,19 +39,13 @@ class StreamInput(val context: Context, val preferences: Preferences)
+ 			else -> {}
+ 		}
+ 
+-		// prioritize motion controller's l2 and r2 over key
+-		// (some controllers send only key, others both but key earlier than full press)
+-		if(motionControllerState.l2State > 0U)
+-			controllerState.l2State = motionControllerState.l2State
+-		if(motionControllerState.r2State > 0U)
+-			controllerState.r2State = motionControllerState.r2State
+-
+ 		return controllerState or touchControllerState
+ 	}
+ 
++	private val motionEnabled = preferences.motionEnabled
++
+ 	private val sensorControllerState = ControllerState() // from Motion Sensors
+-	private val keyControllerState = ControllerState() // from KeyEvents
+-	private val motionControllerState = ControllerState() // from MotionEvents
++	private val padControllerState = ControllerState() // from the gamepad
+ 	var touchControllerState = ControllerState()
+ 		set(value)
+ 		{
+@@ -53,7 +53,25 @@ class StreamInput(val context: Context, val preferences: Preferences)
+ 			controllerStateUpdated()
+ 		}
+ 
+-	private val swapCrossMoon = preferences.swapCrossMoon
++	private val handler = Handler(Looper.getMainLooper())
++	private val padMapper = PadMapper(preferences.buttonMapping, { delayMs, block -> handler.postDelayed(block, delayMs) }) {
++		padButtonsUpdated()
++	}
++	private val padReader = PadReader(preferences.axisMode, { key, level -> padMapper.set(key, level) }) { lx, ly, rx, ry ->
++		fun Float.signedAxis() = (coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
++		padControllerState.leftX = lx.signedAxis()
++		padControllerState.leftY = ly.signedAxis()
++		padControllerState.rightX = rx.signedAxis()
++		padControllerState.rightY = ry.signedAxis()
++	}
++
++	private fun padButtonsUpdated()
++	{
++		padControllerState.buttons = padMapper.buttons
++		padControllerState.l2State = padMapper.l2.toUByte()
++		padControllerState.r2State = padMapper.r2.toUByte()
++		controllerStateUpdated()
++	}
+ 
+ 	private val sensorEventListener = object: SensorEventListener {
+ 		override fun onSensorChanged(event: SensorEvent)
+@@ -111,7 +129,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
+ 
+ 	fun observe(lifecycleOwner: LifecycleOwner)
+ 	{
+-		if(preferences.motionEnabled)
++		if(motionEnabled)
+ 			lifecycleOwner.lifecycle.addObserver(motionLifecycleObserver)
+ 	}
+ 
+@@ -120,87 +138,31 @@ class StreamInput(val context: Context, val preferences: Preferences)
+ 		controllerStateChangedCallback?.let { it(controllerState) }
+ 	}
+ 
+-	fun dispatchKeyEvent(event: KeyEvent): Boolean
++	/** Release all buttons and center the sticks, so nothing stays pressed when the pad or the window goes away. */
++	fun releasePad()
+ 	{
+-		//Log.i("StreamSession", "key event $event")
+-		if(event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP)
+-			return false
+-
+-		when(event.keyCode)
+-		{
+-			KeyEvent.KEYCODE_BUTTON_L2 -> {
+-				keyControllerState.l2State = if(event.action == KeyEvent.ACTION_DOWN) UByte.MAX_VALUE else 0U
+-				return true
+-			}
+-			KeyEvent.KEYCODE_BUTTON_R2 -> {
+-				keyControllerState.r2State = if(event.action == KeyEvent.ACTION_DOWN) UByte.MAX_VALUE else 0U
+-				return true
+-			}
+-		}
+-
+-		val buttonMask: UInt = when(event.keyCode)
+-		{
+-			// dpad handled by MotionEvents
+-			//KeyEvent.KEYCODE_DPAD_LEFT -> ControllerState.BUTTON_DPAD_LEFT
+-			//KeyEvent.KEYCODE_DPAD_RIGHT -> ControllerState.BUTTON_DPAD_RIGHT
+-			//KeyEvent.KEYCODE_DPAD_UP -> ControllerState.BUTTON_DPAD_UP
+-			//KeyEvent.KEYCODE_DPAD_DOWN -> ControllerState.BUTTON_DPAD_DOWN
+-			KeyEvent.KEYCODE_BUTTON_A -> if(swapCrossMoon) ControllerState.BUTTON_MOON else ControllerState.BUTTON_CROSS
+-			KeyEvent.KEYCODE_BUTTON_B -> if(swapCrossMoon) ControllerState.BUTTON_CROSS else ControllerState.BUTTON_MOON
+-			KeyEvent.KEYCODE_BUTTON_X -> if(swapCrossMoon) ControllerState.BUTTON_PYRAMID else ControllerState.BUTTON_BOX
+-			KeyEvent.KEYCODE_BUTTON_Y -> if(swapCrossMoon) ControllerState.BUTTON_BOX else ControllerState.BUTTON_PYRAMID
+-			KeyEvent.KEYCODE_BUTTON_L1 -> ControllerState.BUTTON_L1
+-			KeyEvent.KEYCODE_BUTTON_R1 -> ControllerState.BUTTON_R1
+-			KeyEvent.KEYCODE_BUTTON_THUMBL -> ControllerState.BUTTON_L3
+-			KeyEvent.KEYCODE_BUTTON_THUMBR -> ControllerState.BUTTON_R3
+-			KeyEvent.KEYCODE_BUTTON_SELECT -> ControllerState.BUTTON_SHARE
+-			KeyEvent.KEYCODE_BUTTON_START -> ControllerState.BUTTON_OPTIONS
+-			KeyEvent.KEYCODE_BUTTON_C -> ControllerState.BUTTON_PS
+-			KeyEvent.KEYCODE_BUTTON_MODE -> ControllerState.BUTTON_PS
+-			else -> return false
+-		}
+-
+-		keyControllerState.buttons = keyControllerState.buttons.run {
+-			when(event.action)
+-			{
+-				KeyEvent.ACTION_DOWN -> this or buttonMask
+-				KeyEvent.ACTION_UP -> this and buttonMask.inv()
+-				else -> this
+-			}
+-		}
+-
++		padReader.reset()
++		padControllerState.leftX = 0
++		padControllerState.leftY = 0
++		padControllerState.rightX = 0
++		padControllerState.rightY = 0
++		padMapper.reset()
+ 		controllerStateUpdated()
+-		return true
+ 	}
+ 
++	fun deviceRemoved(deviceId: Int)
++	{
++		if(padReader.hasSeen(deviceId))
++			releasePad()
++	}
++
++	fun dispatchKeyEvent(event: KeyEvent) = padReader.handleKey(event)
++
+ 	fun onGenericMotionEvent(event: MotionEvent): Boolean
+ 	{
+-		if(event.source and InputDevice.SOURCE_CLASS_JOYSTICK != InputDevice.SOURCE_CLASS_JOYSTICK)
++		if(!padReader.handleMotion(event))
+ 			return false
+-		fun Float.signedAxis() = (this * Short.MAX_VALUE).toInt().toShort()
+-		fun Float.unsignedAxis() = (this * UByte.MAX_VALUE.toFloat()).toUInt().toUByte()
+-		motionControllerState.leftX = event.getAxisValue(MotionEvent.AXIS_X).signedAxis()
+-		motionControllerState.leftY = event.getAxisValue(MotionEvent.AXIS_Y).signedAxis()
+-		motionControllerState.rightX = event.getAxisValue(MotionEvent.AXIS_Z).signedAxis()
+-		motionControllerState.rightY = event.getAxisValue(MotionEvent.AXIS_RZ).signedAxis()
+-		motionControllerState.l2State = event.getAxisValue(MotionEvent.AXIS_LTRIGGER).unsignedAxis()
+-		motionControllerState.r2State = event.getAxisValue(MotionEvent.AXIS_RTRIGGER).unsignedAxis()
+-		motionControllerState.buttons = motionControllerState.buttons.let {
+-			val dpadX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+-			val dpadY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+-			val dpadButtons =
+-				(if(dpadX > 0.5f) ControllerState.BUTTON_DPAD_RIGHT else 0U) or
+-						(if(dpadX < -0.5f) ControllerState.BUTTON_DPAD_LEFT else 0U) or
+-						(if(dpadY > 0.5f) ControllerState.BUTTON_DPAD_DOWN else 0U) or
+-						(if(dpadY < -0.5f) ControllerState.BUTTON_DPAD_UP else 0U)
+-			it and (ControllerState.BUTTON_DPAD_RIGHT or
+-					ControllerState.BUTTON_DPAD_LEFT or
+-					ControllerState.BUTTON_DPAD_DOWN or
+-					ControllerState.BUTTON_DPAD_UP).inv() or
+-					dpadButtons
+-		}
+-		//Log.i("StreamSession", "motionEvent => $motionControllerState")
+ 		controllerStateUpdated()
+ 		return true
+ 	}
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/session/StreamSession.kt b/android/app/src/main/java/com/metallic/chiaki/session/StreamSession.kt
+index dd32a40..91465b2 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/session/StreamSession.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/session/StreamSession.kt
+@@ -40,9 +40,13 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
+ 
+ 	fun shutdown()
+ 	{
++		val session = session
++		this.session = null
++		// The stop below also causes a quit event. It is not meant for the UI, which would close the stream
++		// screen instead of reconnecting after coming back from the background.
++		session?.eventCallback = null
+ 		session?.stop()
+ 		session?.dispose()
+-		session = null
+ 		_state.value = StreamStateIdle
+ 		//surfaceTexture?.release()
+ 	}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/settings/ButtonMappingActivity.kt b/android/app/src/main/java/com/metallic/chiaki/settings/ButtonMappingActivity.kt
+new file mode 100644
+index 0000000..bd3e499
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/settings/ButtonMappingActivity.kt
+@@ -0,0 +1,137 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.settings
++
++import android.os.Bundle
++import android.view.KeyEvent
++import android.view.MotionEvent
++import android.widget.Button
++import androidx.appcompat.app.AppCompatActivity
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import com.metallic.chiaki.R
++import com.metallic.chiaki.common.Preferences
++import com.metallic.chiaki.input.AxisMode
++import com.metallic.chiaki.input.ButtonMapping
++import com.metallic.chiaki.input.PadAction
++import com.metallic.chiaki.input.PadMapper
++import com.metallic.chiaki.input.PadReader
++import com.metallic.chiaki.input.PadUi
++
++/** Tap an entry, then press the pad button that should do it. Every change is saved immediately. */
++class ButtonMappingActivity: AppCompatActivity()
++{
++	private class Row(val button: Button, val label: String, val current: () -> String, val assign: (Int) -> Unit)
++
++	private lateinit var preferences: Preferences
++	private lateinit var mapping: ButtonMapping
++	private lateinit var reader: PadReader
++	private lateinit var axisButton: Button
++	private val rows = mutableListOf<Row>()
++	private var capturing: Row? = null
++
++	override fun onCreate(savedInstanceState: Bundle?)
++	{
++		super.onCreate(savedInstanceState)
++		preferences = Preferences(this)
++		mapping = preferences.buttonMapping
++		createReader()
++
++		val ui = PadUi(this, getString(R.string.title_button_mapping))
++		ui.text("바꿀 항목을 화면에서 누른 다음, 패드에서 원하는 버튼을 누르세요. 바로 저장됩니다.")
++
++		PadAction.values().forEach { action ->
++			row(ui, action.label, { names(mapping.keysFor(action)) }) { save(mapping.assign(action, it)) }
++		}
++
++		ui.text("버튼 조합", 18f)
++		ui.text("Home 버튼이 안 될 때와 터치패드 클릭에 씁니다. 먼저 '조합 시작 버튼'을 누른 채로 다음 버튼을 누르세요. " +
++				"View+Menu는 패드 모드 전환과 겹치니 피하세요.", 14f)
++		row(ui, "조합 시작 버튼", { mapping.comboModifier?.let { ButtonMapping.keyName(it) } ?: "없음" }) { save(mapping.assignModifier(it)) }
++		listOf(PadAction.PS, PadAction.TOUCHPAD).forEach { action ->
++			row(ui, "시작 버튼 + ? → ${action.label}", { mapping.comboKeyFor(action)?.let { ButtonMapping.keyName(it) } ?: "없음" }) {
++				save(mapping.assignCombo(action, it))
++			}
++		}
++		ui.button("조합 끄기") { cancelCapture(); save(mapping.assignModifier(null)) }
++
++		ui.text("스틱과 트리거", 18f)
++		ui.text("오른쪽 스틱이나 L2/R2가 서로 뒤바뀌어 움직일 때만 바꾸세요.", 14f)
++		axisButton = ui.button("") { chooseAxisMode() }
++
++		ui.text("초기화", 18f)
++		ui.button("모두 기본값으로") {
++			cancelCapture()
++			preferences.axisMode = AxisMode.AUTO
++			createReader()
++			save(ButtonMapping.default)
++		}
++		refresh()
++	}
++
++	private fun createReader()
++	{
++		reader = PadReader(preferences.axisMode, { key, level -> if(level >= PadMapper.PRESSED_THRESHOLD) pressed(key) }) { _, _, _, _ -> }
++	}
++
++	private fun names(keys: List<Int>) = if(keys.isEmpty()) "없음" else keys.joinToString(", ") { ButtonMapping.keyName(it) }
++
++	private fun row(ui: PadUi, label: String, current: () -> String, assign: (Int) -> Unit)
++	{
++		lateinit var row: Row
++		val button = ui.button("") {
++			val same = capturing === row
++			cancelCapture()
++			if(!same)
++			{
++				capturing = row
++				row.button.text = "$label  ←  패드 버튼을 누르세요 (취소: 다시 터치)"
++			}
++		}
++		row = Row(button, label, current, assign)
++		rows.add(row)
++	}
++
++	private fun cancelCapture()
++	{
++		capturing = null
++		refresh()
++	}
++
++	private fun pressed(key: Int)
++	{
++		val row = capturing ?: return
++		capturing = null
++		row.assign(key)
++	}
++
++	private fun save(mapping: ButtonMapping)
++	{
++		this.mapping = mapping
++		preferences.buttonMapping = mapping
++		refresh()
++	}
++
++	private fun refresh()
++	{
++		rows.forEach { it.button.text = "${it.label}  ←  ${it.current()}" }
++		axisButton.text = "축 배치: ${preferences.axisMode.label}"
++	}
++
++	private fun chooseAxisMode()
++	{
++		cancelCapture()
++		val modes = AxisMode.values()
++		MaterialAlertDialogBuilder(this)
++			.setItems(modes.map { it.label }.toTypedArray()) { _, which ->
++				preferences.axisMode = modes[which]
++				createReader()
++				refresh()
++			}
++			.show()
++	}
++
++	// The pad never operates this screen itself, otherwise assigning A would also press the focused entry
++	override fun dispatchKeyEvent(event: KeyEvent) = reader.handleKey(event) || super.dispatchKeyEvent(event)
++	override fun dispatchGenericMotionEvent(event: MotionEvent) = reader.handleMotion(event) || super.dispatchGenericMotionEvent(event)
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/settings/ControllerTestActivity.kt b/android/app/src/main/java/com/metallic/chiaki/settings/ControllerTestActivity.kt
+new file mode 100644
+index 0000000..ba0432b
+--- /dev/null
++++ b/android/app/src/main/java/com/metallic/chiaki/settings/ControllerTestActivity.kt
+@@ -0,0 +1,165 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.settings
++
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Context
++import android.os.Build
++import android.os.Bundle
++import android.view.InputDevice
++import android.view.KeyEvent
++import android.view.MotionEvent
++import android.widget.TextView
++import android.widget.Toast
++import androidx.appcompat.app.AppCompatActivity
++import com.metallic.chiaki.R
++import com.metallic.chiaki.common.Preferences
++import com.metallic.chiaki.input.GamepadMonitor
++import com.metallic.chiaki.input.PadAction
++import com.metallic.chiaki.input.PadUi
++import com.metallic.chiaki.input.isGamepad
++import com.metallic.chiaki.lib.ControllerState
++import com.metallic.chiaki.session.StreamInput
++
++/** Shows what Android reports for the pad and what would be sent to the console. Nothing leaves the device. */
++class ControllerTestActivity: AppCompatActivity()
++{
++	private lateinit var input: StreamInput
++	private lateinit var monitor: GamepadMonitor
++	private lateinit var outputText: TextView
++	private lateinit var lastKeyText: TextView
++	private lateinit var axesText: TextView
++	private lateinit var seenText: TextView
++	private lateinit var devicesText: TextView
++
++	private val seenKeys = linkedSetOf<String>()
++	private val axisRanges = linkedMapOf<String, Pair<Float, Float>>()
++
++	override fun onCreate(savedInstanceState: Bundle?)
++	{
++		super.onCreate(savedInstanceState)
++
++		val ui = PadUi(this, getString(R.string.title_controller_test))
++		ui.text("모든 버튼을 한 번씩 누르고, 양쪽 스틱을 크게 돌리고, L2/R2를 천천히 끝까지 눌러 보세요.")
++		ui.text("PS로 보내는 값", 18f)
++		outputText = ui.text("-", 16f, true)
++		ui.text("마지막 버튼", 18f)
++		lastKeyText = ui.text("아직 없음", 16f, true)
++		ui.text("지금 축 값", 18f)
++		axesText = ui.text("아직 없음", 16f, true)
++		ui.button("결과 복사") { copyReport() }
++		ui.button("기록 지우기") {
++			seenKeys.clear()
++			axisRanges.clear()
++			updateSeen()
++		}
++		ui.text("지금까지 들어온 입력", 18f)
++		seenText = ui.text("아직 없음", 14f, true)
++		ui.text("연결된 장치", 18f)
++		devicesText = ui.text("", 14f, true)
++
++		input = StreamInput(this, Preferences(this))
++		input.controllerStateChangedCallback = { showOutput(it) }
++		showOutput(input.controllerState)
++		monitor = GamepadMonitor(this, { input.deviceRemoved(it); showDevices() }) { showDevices() }
++		showDevices()
++	}
++
++	override fun onResume()
++	{
++		super.onResume()
++		showDevices()
++	}
++
++	override fun onPause()
++	{
++		super.onPause()
++		input.releasePad()
++	}
++
++	override fun onDestroy()
++	{
++		super.onDestroy()
++		monitor.dispose()
++	}
++
++	override fun dispatchKeyEvent(event: KeyEvent): Boolean
++	{
++		val handled = input.dispatchKeyEvent(event)
++		// Also show keys the app would not use, that is the point of this screen
++		if(event.repeatCount == 0 && (handled || event.device?.isVirtual == false))
++		{
++			val name = "${KeyEvent.keyCodeToString(event.keyCode)} (키코드 ${event.keyCode}, 스캔코드 ${event.scanCode})"
++			lastKeyText.text = "$name ${if(event.action == KeyEvent.ACTION_DOWN) "눌림" else "뗌"}\n장치: ${event.device?.name ?: "?"}"
++			if(seenKeys.add(name))
++				updateSeen()
++		}
++		return handled || super.dispatchKeyEvent(event)
++	}
++
++	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean
++	{
++		if(!event.isFromSource(InputDevice.SOURCE_JOYSTICK))
++			return super.dispatchGenericMotionEvent(event)
++		var newRange = false
++		axesText.text = event.device?.motionRanges
++			?.filter { it.isFromSource(InputDevice.SOURCE_JOYSTICK) }
++			?.joinToString("\n") {
++				val name = axisName(it.axis)
++				val value = event.getAxisValue(it.axis)
++				val old = axisRanges[name]
++				val new = minOf(old?.first ?: value, value) to maxOf(old?.second ?: value, value)
++				if(new != old)
++				{
++					axisRanges[name] = new
++					newRange = true
++				}
++				"%-12s %6.3f".format(name, value)
++			} ?: "-"
++		if(newRange)
++			updateSeen()
++		return input.onGenericMotionEvent(event) || super.dispatchGenericMotionEvent(event)
++	}
++
++	private fun axisName(axis: Int) = MotionEvent.axisToString(axis).removePrefix("AXIS_")
++
++	private fun showOutput(state: ControllerState)
++	{
++		val pressed = PadAction.values().filter { it.mask != 0U && state.buttons and it.mask != 0U }
++		outputText.text = "버튼: ${if(pressed.isEmpty()) "-" else pressed.joinToString(", ") { it.label }}\n" +
++				"L2: ${state.l2State} / 255   R2: ${state.r2State} / 255\n" +
++				"왼쪽 스틱:   ${state.leftX}, ${state.leftY}\n" +
++				"오른쪽 스틱: ${state.rightX}, ${state.rightY}"
++	}
++
++	private fun seenReport() = (seenKeys + axisRanges.map { (name, r) -> "축 $name: %.3f ~ %.3f".format(r.first, r.second) })
++		.joinToString("\n").ifEmpty { "아직 없음" }
++
++	private fun updateSeen()
++	{
++		seenText.text = seenReport()
++	}
++
++	private fun devicesReport() = InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }
++		.filter { it.isGamepad }
++		.joinToString("\n\n") { device ->
++			"%s\n제조사 %04x, 제품 %04x, 종류 0x%08x\n".format(device.name, device.vendorId, device.productId, device.sources) +
++					device.motionRanges.joinToString("\n") { "축 ${axisName(it.axis)}: ${it.min} ~ ${it.max} (flat ${it.flat})" }
++		}.ifEmpty { "패드를 찾지 못했습니다. USB 연결과 패드 모드를 확인하세요." }
++
++	private fun showDevices()
++	{
++		devicesText.text = devicesReport()
++	}
++
++	private fun copyReport()
++	{
++		val report = "[기기] ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n\n" +
++				"[장치]\n${devicesReport()}\n\n[입력]\n${seenReport()}"
++		(getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
++			.setPrimaryClip(ClipData.newPlainText("pad", report))
++		Toast.makeText(this, "복사했습니다. 채팅에 붙여넣으세요.", Toast.LENGTH_LONG).show()
++	}
++}
+diff --git a/android/app/src/main/java/com/metallic/chiaki/settings/SettingsFragment.kt b/android/app/src/main/java/com/metallic/chiaki/settings/SettingsFragment.kt
+index f2aa77c..a9b617d 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/settings/SettingsFragment.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/settings/SettingsFragment.kt
+@@ -23,7 +23,7 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
+ 	override fun getBoolean(key: String?, defValue: Boolean) = when(key)
+ 	{
+ 		preferences.logVerboseKey -> preferences.logVerbose
+-		preferences.swapCrossMoonKey -> preferences.swapCrossMoon
++		preferences.hideControlsWithPadKey -> preferences.hideControlsWithPad
+ 		preferences.rumbleEnabledKey -> preferences.rumbleEnabled
+ 		preferences.motionEnabledKey -> preferences.motionEnabled
+ 		preferences.buttonHapticEnabledKey -> preferences.buttonHapticEnabled
+@@ -35,7 +35,7 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
+ 		when(key)
+ 		{
+ 			preferences.logVerboseKey -> preferences.logVerbose = value
+-			preferences.swapCrossMoonKey -> preferences.swapCrossMoon = value
++			preferences.hideControlsWithPadKey -> preferences.hideControlsWithPad = value
+ 			preferences.rumbleEnabledKey -> preferences.rumbleEnabled = value
+ 			preferences.motionEnabledKey -> preferences.motionEnabled = value
+ 			preferences.buttonHapticEnabledKey -> preferences.buttonHapticEnabled = value
+@@ -124,6 +124,13 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
+ 			it.entries = Preferences.codecAll.map { codec -> getString(codec.title) }.toTypedArray()
+ 		}
+ 
++		preferenceScreen.findPreference<Preference>("controller_test")?.setOnPreferenceClickListener {
++			startActivity(Intent(context, ControllerTestActivity::class.java)); true
++		}
++		preferenceScreen.findPreference<Preference>("button_mapping")?.setOnPreferenceClickListener {
++			startActivity(Intent(context, ButtonMappingActivity::class.java)); true
++		}
++
+ 		val registeredHostsPreference = preferenceScreen.findPreference<Preference>("registered_hosts")
+ 		viewModel.registeredHostsCount.observe(this, Observer {
+ 			registeredHostsPreference?.summary = getString(R.string.preferences_registered_hosts_summary, it)
+diff --git a/android/app/src/main/java/com/metallic/chiaki/stream/StreamActivity.kt b/android/app/src/main/java/com/metallic/chiaki/stream/StreamActivity.kt
+index c15e57c..58ad083 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/stream/StreamActivity.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/stream/StreamActivity.kt
+@@ -27,6 +27,7 @@ import com.metallic.chiaki.common.ext.viewModelFactory
+ import com.metallic.chiaki.databinding.ActivityStreamBinding
+ import com.metallic.chiaki.lib.ConnectInfo
+ import com.metallic.chiaki.lib.ConnectVideoProfile
++import com.metallic.chiaki.lib.ControllerState
+ import com.metallic.chiaki.session.*
+ import com.metallic.chiaki.touchcontrols.DefaultTouchControlsFragment
+ import com.metallic.chiaki.touchcontrols.TouchControlsFragment
+@@ -93,6 +94,8 @@ class StreamActivity : AppCompatActivity()
+ 				binding.onScreenControlsSwitch.isChecked = it
+ 			if(binding.onScreenControlsSwitch.isChecked)
+ 				binding.touchpadOnlySwitch.isChecked = false
++			else
++				viewModel.input.touchControllerState = ControllerState() // don't leave a hidden button pressed
+ 		})
+ 		binding.onScreenControlsSwitch.setOnCheckedChangeListener { _, isChecked ->
+ 			viewModel.setOnScreenControlsEnabled(isChecked)
+@@ -120,6 +123,10 @@ class StreamActivity : AppCompatActivity()
+ 		viewModel.session.state.observe(this, Observer { this.stateChanged(it) })
+ 		adjustStreamViewAspect()
+ 
++		// deliver stick movements immediately instead of once per display frame
++		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
++			window.decorView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
++
+ 		if(Preferences(this).rumbleEnabled)
+ 		{
+ 			val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
+@@ -136,15 +143,16 @@ class StreamActivity : AppCompatActivity()
+ 		}
+ 	}
+ 
+-	private var controlsJob: Job? = null
++	// one job per fragment, a shared one would disconnect the on-screen buttons when the touchpad fragment attaches
++	private val controlsJobs = mutableMapOf<Class<*>, Job>()
+ 
+ 	override fun onAttachFragment(fragment: Fragment)
+ 	{
+ 		super.onAttachFragment(fragment)
+ 		if(fragment is TouchControlsFragment)
+ 		{
+-			controlsJob?.cancel()
+-			controlsJob = fragment.controllerState
++			controlsJobs.remove(fragment.javaClass)?.cancel()
++			controlsJobs[fragment.javaClass] = fragment.controllerState
+ 				.onEach { viewModel.input.touchControllerState = it }
+ 				.launchIn(lifecycleScope)
+ 			fragment.onScreenControlsEnabled = viewModel.onScreenControlsEnabled
+@@ -163,13 +171,14 @@ class StreamActivity : AppCompatActivity()
+ 	override fun onPause()
+ 	{
+ 		super.onPause()
++		viewModel.input.releasePad()
+ 		viewModel.session.pause()
+ 	}
+ 
+ 	override fun onDestroy()
+ 	{
+ 		super.onDestroy()
+-		controlsJob?.cancel()
++		controlsJobs.values.forEach { it.cancel() }
+ 	}
+ 
+ 	private fun reconnect()
+@@ -214,6 +223,8 @@ class StreamActivity : AppCompatActivity()
+ 		super.onWindowFocusChanged(hasFocus)
+ 		if(hasFocus)
+ 			hideSystemUI()
++		else if(::viewModel.isInitialized)
++			viewModel.input.releasePad()
+ 	}
+ 
+ 	private fun hideSystemUI()
+@@ -345,7 +356,7 @@ class StreamActivity : AppCompatActivity()
+ 	private fun adjustStreamViewAspect() = adjustSurfaceViewAspect()
+ 
+ 	override fun dispatchKeyEvent(event: KeyEvent) = viewModel.input.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+-	override fun onGenericMotionEvent(event: MotionEvent) = viewModel.input.onGenericMotionEvent(event) || super.onGenericMotionEvent(event)
++	override fun dispatchGenericMotionEvent(event: MotionEvent) = viewModel.input.onGenericMotionEvent(event) || super.dispatchGenericMotionEvent(event)
+ }
+ 
+ enum class TransformMode
+diff --git a/android/app/src/main/java/com/metallic/chiaki/stream/StreamViewModel.kt b/android/app/src/main/java/com/metallic/chiaki/stream/StreamViewModel.kt
+index df69378..e4b0e4b 100644
+--- a/android/app/src/main/java/com/metallic/chiaki/stream/StreamViewModel.kt
++++ b/android/app/src/main/java/com/metallic/chiaki/stream/StreamViewModel.kt
+@@ -8,6 +8,7 @@ import androidx.lifecycle.*
+ import com.metallic.chiaki.common.LogManager
+ import com.metallic.chiaki.session.StreamSession
+ import com.metallic.chiaki.common.Preferences
++import com.metallic.chiaki.input.GamepadMonitor
+ import com.metallic.chiaki.lib.*
+ import com.metallic.chiaki.session.StreamInput
+ 
+@@ -20,7 +21,10 @@ class StreamViewModel(val application: Application, val connectInfo: ConnectInfo
+ 	val input = StreamInput(application, preferences)
+ 	val session = StreamSession(connectInfo, logManager, preferences.logVerbose, input)
+ 
+-	private var _onScreenControlsEnabled = MutableLiveData<Boolean>(preferences.onScreenControlsEnabled)
++	private val gamepadMonitor = GamepadMonitor(application, { input.deviceRemoved(it) }) { updateOnScreenControls() }
++	private val hideForPad get() = preferences.hideControlsWithPad && gamepadMonitor.connected
++
++	private var _onScreenControlsEnabled = MutableLiveData<Boolean>(preferences.onScreenControlsEnabled && !hideForPad)
+ 	val onScreenControlsEnabled: LiveData<Boolean> get() = _onScreenControlsEnabled
+ 
+ 	private var _touchpadOnlyEnabled = MutableLiveData<Boolean>(preferences.touchpadOnlyEnabled)
+@@ -29,12 +33,20 @@ class StreamViewModel(val application: Application, val connectInfo: ConnectInfo
+ 	override fun onCleared()
+ 	{
+ 		super.onCleared()
++		gamepadMonitor.dispose()
+ 		_session?.shutdown()
+ 	}
+ 
++	private fun updateOnScreenControls()
++	{
++		_onScreenControlsEnabled.value = preferences.onScreenControlsEnabled && !hideForPad
++	}
++
+ 	fun setOnScreenControlsEnabled(enabled: Boolean)
+ 	{
+-		preferences.onScreenControlsEnabled = enabled
++		// While hidden because of the pad, the switch only applies until the pad is unplugged
++		if(!hideForPad)
++			preferences.onScreenControlsEnabled = enabled
+ 		_onScreenControlsEnabled.value = enabled
+ 	}
+ 
+diff --git a/android/app/src/main/res/layout/activity_main.xml b/android/app/src/main/res/layout/activity_main.xml
+index e16f368..7f33cfc 100644
+--- a/android/app/src/main/res/layout/activity_main.xml
++++ b/android/app/src/main/res/layout/activity_main.xml
+@@ -57,7 +57,7 @@
+         android:background="#44000000"
+         android:visibility="gone"
+         android:clickable="true"
+-        app:layout_behavior=".main.FloatingActionButtonBackgroundBehavior"/>
++        app:layout_behavior="com.metallic.chiaki.main.FloatingActionButtonBackgroundBehavior"/>
+ 
+     <LinearLayout
+         android:id="@+id/floatingActionButtonDial"
+@@ -69,7 +69,7 @@
+         android:layout_marginRight="20dp"
+         android:layout_height="wrap_content"
+         android:layout_width="wrap_content"
+-        app:layout_behavior=".main.FloatingActionButtonSpeedDialBehavior"
++        app:layout_behavior="com.metallic.chiaki.main.FloatingActionButtonSpeedDialBehavior"
+         android:gravity="right"
+         android:clipChildren="false">
+ 
+diff --git a/android/app/src/main/res/layout/activity_regist.xml b/android/app/src/main/res/layout/activity_regist.xml
+index d9cf078..68f92f3 100644
+--- a/android/app/src/main/res/layout/activity_regist.xml
++++ b/android/app/src/main/res/layout/activity_regist.xml
+@@ -83,7 +83,7 @@
+                     android:layout_height="wrap_content"
+                     android:text="@string/regist_option_ps4_ge_8"
+                     android:layout_weight="1"
+-                    android:checked="true"/>
++                    android:checked="false"/>
+ 
+                 <com.google.android.material.radiobutton.MaterialRadioButton
+                     android:id="@+id/ps4VersionGE7RadioButton"
+@@ -112,23 +112,20 @@
+                 android:alpha="0.6"
+                 android:layout_marginTop="8dp"/>
+ 
+-            <com.google.android.material.textview.MaterialTextView
+-                android:id="@+id/psnAccountIdHelpURLTextView"
++            <com.google.android.material.button.MaterialButton
++                android:id="@+id/psnAccountIdButton"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+                 app:layout_constraintTop_toBottomOf="@id/psnAccountIdHelpTextView"
+-                android:text="@string/regist_psn_account_id_help_url"
+-                android:textSize="12sp"
+-                android:gravity="center_horizontal"
+-                android:autoLink="web"
+-                android:textAppearance="?attr/textAppearanceBody1"/>
++                style="@style/MageTheme.Button"
++                android:text="@string/regist_psn_account_id_button" />
+ 
+             <androidx.constraintlayout.widget.Group
+                 android:id="@+id/psnAccountIdHelpGroup"
+                 android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
+                 android:visibility="visible"
+-                app:constraint_referenced_ids="psnAccountIdHelpTextView,psnAccountIdHelpURLTextView"/>
++                app:constraint_referenced_ids="psnAccountIdHelpTextView,psnAccountIdButton"/>
+ 
+             <com.google.android.material.textfield.TextInputLayout
+                 android:id="@+id/psnIdTextInputLayout"
+@@ -136,7 +133,7 @@
+                 android:layout_height="wrap_content"
+                 android:hint="@string/hint_regist_psn_online_id"
+                 app:startIconDrawable="@drawable/ic_psn_id"
+-                app:layout_constraintTop_toBottomOf="@id/psnAccountIdHelpURLTextView"
++                app:layout_constraintTop_toBottomOf="@id/psnAccountIdButton"
+                 android:layout_marginTop="16dp">
+                 <com.google.android.material.textfield.TextInputEditText
+                     android:id="@+id/psnIdEditText"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 6ab2beb..51b3b31 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1,91 +1,90 @@
+ <resources>
+-    <string name="app_name">Chiaki</string>
+-    <string name="title_main">Chiaki 千秋</string>
+-    <string name="title_settings">Settings</string>
+-    <string name="alert_message_standby_wakeup">The Console is currently in standby mode. Do you want to send a Wakeup packet instead of trying to connect immediately?</string>
+-    <string name="alert_message_session_quit">Session has quit: %s</string>
+-    <string name="alert_message_session_create_error">Failed to create Session: %s</string>
+-    <string name="alert_message_login_pin_request">Login PIN:</string>
+-    <string name="alert_message_login_pin_request_incorrect">Entered PIN was incorrect!\nLogin PIN:</string>
+-    <string name="action_reconnect">Reconnect</string>
+-    <string name="action_wakeup">Wakeup</string>
+-    <string name="action_connect_immediately">Connect</string>
+-    <string name="action_connect_cancel_connect">Cancel</string>
+-    <string name="action_quit_session">Quit</string>
+-    <string name="action_login_pin_connect">Connect</string>
+-    <string name="action_settings">Settings</string>
+-    <string name="action_discover">Discover Consoles Automatically</string>
+-    <string name="display_host_host">Address: %s</string>
++    <string name="app_name">X5 리모트</string>
++    <string name="title_main">X5 Lite 리모트 플레이</string>
++    <string name="title_settings">설정</string>
++    <string name="alert_message_standby_wakeup">콘솔이 대기 모드입니다. 먼저 콘솔을 깨울까요?</string>
++    <string name="alert_message_session_quit">연결이 끝났습니다: %s</string>
++    <string name="alert_message_session_create_error">연결을 시작하지 못했습니다: %s</string>
++    <string name="alert_message_login_pin_request">PS 로그인 비밀번호(숫자 4자리):</string>
++    <string name="alert_message_login_pin_request_incorrect">비밀번호가 틀렸습니다.\nPS 로그인 비밀번호(숫자 4자리):</string>
++    <string name="action_reconnect">다시 연결</string>
++    <string name="action_wakeup">깨우기</string>
++    <string name="action_connect_immediately">바로 연결</string>
++    <string name="action_connect_cancel_connect">취소</string>
++    <string name="action_quit_session">끝내기</string>
++    <string name="action_login_pin_connect">연결</string>
++    <string name="action_settings">설정</string>
++    <string name="action_discover">콘솔 자동 검색</string>
++    <string name="display_host_host">주소: %s</string>
+     <string name="display_host_id_unregistered">ID: %s</string>
+-    <string name="display_host_id_registered">ID: %s (registered)</string>
+-    <string name="display_host_app_title_id">App: %s\nTitle ID: %s</string>
+-    <string name="action_register">Register Console</string>
+-    <string name="action_add_manual">Add Console Manually</string>
+-    <string name="regist_pin_instructions_ps4_before">On the PS4, navigate to</string>
+-    <string name="regist_pin_instructions_ps4_navigation">Settings →\nRemote Play Connection Settings →\nAdd Device</string>
+-    <string name="regist_pin_instructions_ps5_before">On the PS5, navigate to</string>
+-    <string name="regist_pin_instructions_ps5_navigation">Settings →\nSystem → Remote Play →\nLink Device</string>
+-    <string name="regist_pin_instructions_after">to obtain the PIN</string>
+-    <string name="title_regist">Register Console</string>
+-    <string name="hint_regist_host">Host</string>
+-    <string name="regist_broadcast">Broadcast</string>
+-    <string name="regist_option_ps4_lt_7">PS4 &lt; 7.0</string>
+-    <string name="regist_option_ps4_ge_7">PS4 ≥ 7.0, &lt; 8</string>
+-    <string name="regist_option_ps4_ge_8">PS4 ≥ 8.0</string>
++    <string name="display_host_id_registered">ID: %s (등록됨)</string>
++    <string name="display_host_app_title_id">앱: %s\n타이틀 ID: %s</string>
++    <string name="action_register">콘솔 등록</string>
++    <string name="action_add_manual">콘솔 직접 추가</string>
++    <string name="regist_pin_instructions_ps4_before">PS4에서 다음 메뉴로 이동하면</string>
++    <string name="regist_pin_instructions_ps4_navigation">설정 →\n리모트 플레이 연결 설정 →\n기기 등록</string>
++    <string name="regist_pin_instructions_ps5_before">PS5에서 다음 메뉴로 이동하면</string>
++    <string name="regist_pin_instructions_ps5_navigation">설정 →\n시스템 → 리모트 플레이 →\n기기 연결</string>
++    <string name="regist_pin_instructions_after">8자리 숫자가 나옵니다</string>
++    <string name="title_regist">콘솔 등록</string>
++    <string name="hint_regist_host">콘솔 주소 (모르면 그대로 두세요)</string>
++    <string name="regist_broadcast">공유기 안에서 자동으로 찾기</string>
++    <string name="regist_option_ps4_lt_7">PS4 (7.0 미만)</string>
++    <string name="regist_option_ps4_ge_7">PS4 (7.0 이상, 8.0 미만)</string>
++    <string name="regist_option_ps4_ge_8">PS4 (8.0 이상)</string>
+     <string name="regist_option_ps5">PS5</string>
+-    <string name="regist_psn_account_id_help">About obtaining your Account ID, see</string>
+-    <string name="regist_psn_account_id_help_url">https://git.sr.ht/~thestr4ng3r/chiaki/tree/master/item/README.md#obtaining-your-psn-accountid</string>
+-    <string name="hint_regist_psn_online_id">PSN Online ID (username, case-sensitive)</string>
+-    <string name="hint_regist_psn_account_id">PSN Account ID (8 bytes, base64)</string>
+-    <string name="hint_regist_pin">PIN</string>
+-    <string name="action_regist">Register</string>
+-    <string name="entered_host_invalid">Please enter a valid host name</string>
+-    <string name="regist_psn_online_id_invalid">Please enter a valid PSN ID</string>
+-    <string name="regist_psn_account_id_invalid">Please enter a valid 8-byte Account ID in Base64</string>
+-    <string name="regist_pin_invalid">Please enter a valid %d-digit PIN</string>
+-    <string name="action_share_log">Share Log</string>
+-    <string name="action_export_settings">Export Settings</string>
+-    <string name="regist_info_success">Regist successful.</string>
+-    <string name="regist_info_failed">Regist failed.</string>
+-    <string name="alert_regist_duplicate">The console with MAC %s has already been registered. Should the previous record be overwritten?</string>
+-    <string name="action_regist_overwrite">Overwrite</string>
+-    <string name="action_regist_discard">Cancel</string>
++    <string name="regist_psn_account_id_help">계정 ID는 PSN 아이디(이메일)와 다릅니다. 아래 버튼으로 가져오세요.</string>
++    <string name="hint_regist_psn_online_id">PSN 온라인 ID (대소문자 구분)</string>
++    <string name="hint_regist_psn_account_id">PSN 계정 ID</string>
++    <string name="hint_regist_pin">8자리 숫자</string>
++    <string name="action_regist">등록</string>
++    <string name="entered_host_invalid">올바른 주소를 입력하세요</string>
++    <string name="regist_psn_online_id_invalid">올바른 PSN ID를 입력하세요</string>
++    <string name="regist_psn_account_id_invalid">계정 ID가 올바르지 않습니다. 위 버튼으로 가져오세요</string>
++    <string name="regist_pin_invalid">숫자 %d자리를 입력하세요</string>
++    <string name="action_share_log">기록 공유</string>
++    <string name="action_export_settings">설정 내보내기</string>
++    <string name="regist_info_success">등록했습니다.</string>
++    <string name="regist_info_failed">등록하지 못했습니다.</string>
++    <string name="alert_regist_duplicate">MAC 주소가 %s인 콘솔은 이미 등록되어 있습니다. 새로 덮어쓸까요?</string>
++    <string name="action_regist_overwrite">덮어쓰기</string>
++    <string name="action_regist_discard">취소</string>
+     <string name="action_import_import">Import</string>
+     <string name="action_import_cancel">Cancel</string>
+     <string name="alert_title_import">Import</string>
+     <string name="alert_message_import">Registered Hosts: %s\n\nManual Hosts: %s</string>
+     <string name="alert_message_import_failed">Failed to import settings from file:\n%s</string>
+     <string name="action_import_failed_ack">Dismiss</string>
+-    <string name="title_edit_manual">Manual Console Entry</string>
+-    <string name="action_add_manual_save">Save</string>
+-    <string name="hint_add_manual_regist_host">Registered Console</string>
+-    <string name="add_manual_regist_on_connect">Register on first Connection</string>
+-    <string name="preferences_category_title_general">General</string>
+-    <string name="preferences_category_title_stream">Stream</string>
++    <string name="title_edit_manual">콘솔 직접 추가</string>
++    <string name="action_add_manual_save">저장</string>
++    <string name="hint_add_manual_regist_host">등록된 콘솔</string>
++    <string name="add_manual_regist_on_connect">처음 연결할 때 등록</string>
++    <string name="preferences_category_title_general">일반</string>
++    <string name="preferences_category_title_stream">화면</string>
+     <string name="preferences_category_title_export">Export</string>
+-    <string name="preferences_registered_hosts_title">Registered Consoles</string>
+-    <string name="preferences_logs_title">Session Logs</string>
+-    <string name="preferences_logs_summary">Collected log files from previous sessions for debugging</string>
++    <string name="preferences_registered_hosts_title">등록된 콘솔</string>
++    <string name="preferences_logs_title">연결 기록</string>
++    <string name="preferences_logs_summary">문제를 찾을 때 쓰는 기록 파일 (이 기기에만 저장)</string>
+     <string name="preferences_export_settings_title">Export Settings</string>
+     <string name="preferences_export_settings_summary">Warning: These resulting file can contain your secret Remote Play keys! Do not share them.</string>
+     <string name="preferences_import_settings_title">Import Settings</string>
+     <string name="preferences_import_settings_summary">Import Settings from JSON</string>
+-    <string name="preferences_registered_hosts_summary">Currently registered: %d</string>
+-    <string name="preferences_resolution_title">Resolution</string>
+-    <string name="preferences_fps_title">FPS</string>
+-    <string name="preferences_bitrate_title">Bitrate</string>
+-    <string name="preferences_codec_title">Codec</string>
+-    <string name="preferences_log_verbose_title">Verbose Logging</string>
+-    <string name="preferences_log_verbose_summary">Warning: This logs a LOT! Don\'t enable for regular use.</string>
++    <string name="preferences_registered_hosts_summary">등록된 콘솔: %d대</string>
++    <string name="preferences_resolution_title">해상도</string>
++    <string name="preferences_fps_title">초당 화면 수(FPS)</string>
++    <string name="preferences_bitrate_title">비트레이트(kbps)</string>
++    <string name="preferences_codec_title">코덱</string>
++    <string name="preferences_log_verbose_title">자세한 기록</string>
++    <string name="preferences_log_verbose_summary">기록이 아주 많이 쌓입니다. 평소에는 꺼 두세요.</string>
+     <string name="preferences_resolution_title_360p">360p</string>
+     <string name="preferences_resolution_title_540p">540p</string>
+     <string name="preferences_resolution_title_720p">720p</string>
+     <string name="preferences_resolution_title_1080p">1080p</string>
+     <string name="preferences_fps_title_30">30</string>
+     <string name="preferences_fps_title_60">60</string>
+-    <string name="preferences_bitrate_auto">Auto (%d)</string>
++    <string name="preferences_bitrate_auto">자동 (%d)</string>
+     <string name="preferences_codec_title_h264">H264</string>
+-    <string name="preferences_codec_title_h265">H265 (PS5 only)</string>
++    <string name="preferences_codec_title_h265">H265 (PS5 전용)</string>
+     <string name="preferences_swap_cross_moon_title">Swap Cross/Moon and Box/Pyramid Buttons</string>
+     <string name="preferences_swap_cross_moon_summary">Swap face buttons if default mapping is incorrect (e.g. for 8BitDo controllers)</string>
+     <string name="preferences_rumble_enabled_title">Rumble</string>
+@@ -94,19 +93,28 @@
+     <string name="preferences_motion_enabled_summary">Use device\'s motion sensors for controller motion</string>
+     <string name="preferences_button_haptic_enabled_title">Touch Haptics</string>
+     <string name="preferences_button_haptic_enabled_summary">Use phone vibration motor for short haptic feedback on button touches</string>
+-    <string name="alert_message_delete_registered_host">Are you sure you want to delete the registered console %s with ID %s?</string>
+-    <string name="alert_message_delete_manual_host">Are you sure you want to delete the console entry for %s?</string>
+-    <string name="action_keep">Keep</string>
+-    <string name="action_delete">Delete</string>
+-    <string name="action_edit">Edit</string>
+-    <string name="session_logs_empty_info">No Session Logs recorded.</string>
+-    <string name="registered_hosts_empty_info">No Consoles registered.</string>
+-    <string name="display_hosts_empty_discovery_off_info">No consoles added yet.\nEnable Discovery to automatically find consoles on your local network.</string>
+-    <string name="display_hosts_empty_discovery_on_info">No consoles added or discovered.</string>
+-    <string name="stream_on_screen_controls">On-Screen Controls</string>
+-    <string name="stream_touchpad_only">Touchpad only</string>
++    <string name="alert_message_delete_registered_host">등록된 콘솔 %s (ID %s)을(를) 삭제할까요?</string>
++    <string name="alert_message_delete_manual_host">%s 항목을 삭제할까요?</string>
++    <string name="action_keep">유지</string>
++    <string name="action_delete">삭제</string>
++    <string name="action_edit">수정</string>
++    <string name="session_logs_empty_info">연결 기록이 없습니다.</string>
++    <string name="registered_hosts_empty_info">등록된 콘솔이 없습니다.</string>
++    <string name="display_hosts_empty_discovery_off_info">추가된 콘솔이 없습니다.\n자동 검색을 켜면 같은 공유기의 콘솔을 찾습니다.</string>
++    <string name="display_hosts_empty_discovery_on_info">찾은 콘솔이 없습니다.\nPS가 켜져 있고 같은 공유기에 연결됐는지 확인하세요.</string>
++    <string name="stream_on_screen_controls">화면 버튼</string>
++    <string name="stream_touchpad_only">터치패드만</string>
++
++    <string name="regist_psn_account_id_button">계정 ID 가져오기</string>
++    <string name="title_controller_test">패드 입력 테스트</string>
++    <string name="preferences_controller_test_summary">버튼과 스틱이 어떤 값으로 들어오는지 확인</string>
++    <string name="title_button_mapping">버튼 매핑</string>
++    <string name="preferences_button_mapping_summary">버튼 배치, PS 버튼과 터치패드 조합 변경</string>
++    <string name="preferences_hide_controls_with_pad_title">패드 연결 시 화면 버튼 숨기기</string>
++    <string name="preferences_hide_controls_with_pad_summary">패드를 빼면 화면 버튼이 다시 나타납니다</string>
+ 
+     <!-- Don't localize these -->
++    <string name="preferences_hide_controls_with_pad_key">hide_controls_with_pad</string>
+     <string name="preferences_discovery_enabled_key">discovery_enabled</string>
+     <string name="preferences_on_screen_controls_enabled_key">on_screen_controls_enabled</string>
+     <string name="preferences_touchpad_only_enabled_key">touchpad_only_enabled</string>
+diff --git a/android/app/src/main/res/xml/data_extraction_rules.xml b/android/app/src/main/res/xml/data_extraction_rules.xml
+new file mode 100644
+index 0000000..92652a9
+--- /dev/null
++++ b/android/app/src/main/res/xml/data_extraction_rules.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- The registration keys must stay on this device: no cloud backup, no device transfer. -->
++<data-extraction-rules>
++    <cloud-backup>
++        <exclude domain="root" path="." />
++        <exclude domain="file" path="." />
++        <exclude domain="database" path="." />
++        <exclude domain="sharedpref" path="." />
++        <exclude domain="external" path="." />
++    </cloud-backup>
++    <device-transfer>
++        <exclude domain="root" path="." />
++        <exclude domain="file" path="." />
++        <exclude domain="database" path="." />
++        <exclude domain="sharedpref" path="." />
++        <exclude domain="external" path="." />
++    </device-transfer>
++</data-extraction-rules>
+diff --git a/android/app/src/main/res/xml/preferences.xml b/android/app/src/main/res/xml/preferences.xml
+index 49989db..89a1a62 100644
+--- a/android/app/src/main/res/xml/preferences.xml
++++ b/android/app/src/main/res/xml/preferences.xml
+@@ -13,29 +13,23 @@
+             app:fragment="com.metallic.chiaki.settings.SettingsRegisteredHostsFragment"
+             app:icon="@drawable/ic_console_simple"/>
+ 
+-        <SwitchPreference
+-            app:key="@string/preferences_swap_cross_moon_key"
+-            app:title="@string/preferences_swap_cross_moon_title"
+-            app:summary="@string/preferences_swap_cross_moon_summary"
++        <Preference
++            app:key="controller_test"
++            app:title="@string/title_controller_test"
++            app:summary="@string/preferences_controller_test_summary"
+             app:icon="@drawable/ic_gamepad" />
+ 
+-        <SwitchPreference
+-            app:key="@string/preferences_rumble_enabled_key"
+-            app:title="@string/preferences_rumble_enabled_title"
+-            app:summary="@string/preferences_rumble_enabled_summary"
+-            app:icon="@drawable/ic_rumble" />
+-
+-        <SwitchPreference
+-            app:key="@string/preferences_motion_enabled_key"
+-            app:title="@string/preferences_motion_enabled_title"
+-            app:summary="@string/preferences_motion_enabled_summary"
+-            app:icon="@drawable/ic_motion" />
++        <Preference
++            app:key="button_mapping"
++            app:title="@string/title_button_mapping"
++            app:summary="@string/preferences_button_mapping_summary"
++            app:icon="@drawable/ic_gamepad" />
+ 
+         <SwitchPreference
+-            app:key="@string/preferences_button_haptic_enabled_key"
+-            app:title="@string/preferences_button_haptic_enabled_title"
+-            app:summary="@string/preferences_button_haptic_enabled_summary"
+-            app:icon="@drawable/ic_button_haptic" />
++            app:key="@string/preferences_hide_controls_with_pad_key"
++            app:title="@string/preferences_hide_controls_with_pad_title"
++            app:summary="@string/preferences_hide_controls_with_pad_summary"
++            app:icon="@drawable/ic_gamepad" />
+ 
+         <SwitchPreference
+             app:key="@string/preferences_log_verbose_key"
+@@ -77,20 +71,4 @@
+             app:summary="%s"
+             app:icon="@drawable/ic_codec"/>
+     </PreferenceCategory>
+-
+-    <PreferenceCategory
+-        app:key="category_export"
+-        app:title="@string/preferences_category_title_export">
+-        <Preference
+-            app:key="@string/preferences_export_settings_key"
+-            app:summary="@string/preferences_export_settings_summary"
+-            app:title="@string/preferences_export_settings_title"
+-            app:icon="@drawable/ic_export"/>
+-
+-        <Preference
+-            app:key="@string/preferences_import_settings_key"
+-            app:summary="@string/preferences_import_settings_summary"
+-            app:title="@string/preferences_import_settings_title"
+-            app:icon="@drawable/ic_import"/>
+-    </PreferenceCategory>
+ </PreferenceScreen>
+\ No newline at end of file
+diff --git a/android/app/src/test/java/com/metallic/chiaki/input/PadInputTest.kt b/android/app/src/test/java/com/metallic/chiaki/input/PadInputTest.kt
+new file mode 100644
+index 0000000..c61fe3c
+--- /dev/null
++++ b/android/app/src/test/java/com/metallic/chiaki/input/PadInputTest.kt
+@@ -0,0 +1,183 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++// Added by X5 Lite Remote (2026-12), not part of upstream chiaki-ng.
++
++package com.metallic.chiaki.input
++
++import android.view.KeyEvent.*
++import android.view.MotionEvent
++import com.metallic.chiaki.regist.PsnAccountIdActivity
++import org.junit.Assert.*
++import org.junit.Test
++
++class PadInputTest
++{
++	private var time = 0L
++	private val pending = mutableListOf<Pair<Long, () -> Unit>>()
++	private var changes = 0
++	private fun mapper(mapping: ButtonMapping = ButtonMapping.default) =
++		PadMapper(mapping, { delay, block -> pending.add(time + delay to block) }) { changes++ }
++
++	private fun advance(ms: Long)
++	{
++		time += ms
++		val due = pending.filter { it.first <= time }
++		pending.removeAll(due)
++		due.forEach { it.second() }
++	}
++
++	@Test fun everyDefaultButtonReachesItsAction()
++	{
++		ButtonMapping.default.keys.filterKeys { it != KEYCODE_BUTTON_SELECT }.forEach { (key, action) ->
++			val m = mapper()
++			m.set(key, 255)
++			when(action)
++			{
++				PadAction.L2 -> assertEquals(255, m.l2)
++				PadAction.R2 -> assertEquals(255, m.r2)
++				else -> assertEquals(action.name, action.mask, m.buttons)
++			}
++			m.set(key, 0)
++			assertEquals(0U, m.buttons)
++			assertEquals(0, m.l2 + m.r2)
++		}
++	}
++
++	@Test fun digitalTriggerNotifiesImmediately()
++	{
++		val m = mapper()
++		m.set(KEYCODE_BUTTON_L2, 255)
++		assertEquals(1, changes)
++		assertEquals(255, m.l2)
++	}
++
++	@Test fun analogTriggerKeepsItsLevel()
++	{
++		val m = mapper()
++		listOf(10, 128, 255, 60, 0).forEach {
++			m.set(KEYCODE_BUTTON_R2, it)
++			assertEquals(it, m.r2)
++		}
++	}
++
++	@Test fun triggerMappedToButton()
++	{
++		val m = mapper(ButtonMapping.default.assign(PadAction.CROSS, KEYCODE_BUTTON_R2))
++		m.set(KEYCODE_BUTTON_R2, 50)
++		assertEquals(0U, m.buttons)
++		m.set(KEYCODE_BUTTON_R2, 200)
++		assertEquals(PadAction.CROSS.mask, m.buttons)
++		assertEquals(0, m.r2)
++		m.set(KEYCODE_BUTTON_R2, 0)
++		m.set(KEYCODE_BUTTON_A, 255) // swapped
++		assertEquals(255, m.r2)
++	}
++
++	@Test fun tapOnViewSendsCreate()
++	{
++		val m = mapper()
++		m.set(KEYCODE_BUTTON_SELECT, 255)
++		assertEquals(0U, m.buttons)
++		m.set(KEYCODE_BUTTON_SELECT, 0)
++		assertEquals(PadAction.SHARE.mask, m.buttons)
++		advance(100)
++		assertEquals(0U, m.buttons)
++		advance(1000)
++		assertEquals(0U, m.buttons)
++	}
++
++	@Test fun longPressOnViewHoldsCreate()
++	{
++		val m = mapper()
++		m.set(KEYCODE_BUTTON_SELECT, 255)
++		advance(400)
++		assertEquals(PadAction.SHARE.mask, m.buttons)
++		advance(3000)
++		assertEquals(PadAction.SHARE.mask, m.buttons)
++		m.set(KEYCODE_BUTTON_SELECT, 0)
++		assertEquals(0U, m.buttons)
++	}
++
++	@Test fun comboSendsOnlyTheComboAction()
++	{
++		for((key, action) in listOf(KEYCODE_BUTTON_R1 to PadAction.PS, KEYCODE_BUTTON_L1 to PadAction.TOUCHPAD))
++		{
++			val m = mapper()
++			m.set(KEYCODE_BUTTON_SELECT, 255)
++			m.set(key, 255)
++			assertEquals(action.mask, m.buttons)
++			advance(1000)
++			assertEquals(action.mask, m.buttons)
++			m.set(KEYCODE_BUTTON_SELECT, 0)
++			assertEquals(0U, m.buttons) // still holding the shoulder button must not leak L1/R1
++			m.set(key, 0)
++			advance(1000)
++			assertEquals(0U, m.buttons)
++			m.set(key, 255)
++			assertEquals(ButtonMapping.default.keys[key]!!.mask, m.buttons)
++		}
++	}
++
++	@Test fun modifierWorksNormallyWithoutCombos()
++	{
++		val m = mapper(ButtonMapping.default.assignModifier(null))
++		m.set(KEYCODE_BUTTON_SELECT, 255)
++		assertEquals(PadAction.SHARE.mask, m.buttons)
++	}
++
++	@Test fun resetReleasesEverything()
++	{
++		val m = mapper()
++		m.set(KEYCODE_BUTTON_A, 255)
++		m.set(KEYCODE_BUTTON_L2, 200)
++		m.set(KEYCODE_BUTTON_SELECT, 255)
++		m.reset()
++		assertEquals(0U, m.buttons)
++		assertEquals(0, m.l2)
++		advance(1000)
++		assertEquals(0U, m.buttons)
++		m.set(KEYCODE_BUTTON_A, 255)
++		assertEquals(PadAction.CROSS.mask, m.buttons)
++	}
++
++	@Test fun mappingSurvivesSaving()
++	{
++		val changed = ButtonMapping.default.assign(PadAction.CROSS, KEYCODE_BUTTON_B).assign(PadAction.PS, 999)
++			.assignModifier(KEYCODE_BUTTON_THUMBL).assignCombo(PadAction.TOUCHPAD, KEYCODE_BUTTON_THUMBR)
++		assertEquals(changed, ButtonMapping.parse(changed.serialize()))
++		assertEquals(PadAction.MOON, changed.keys[KEYCODE_BUTTON_A])
++		val off = changed.assignModifier(null)
++		assertEquals(off, ButtonMapping.parse(off.serialize()))
++		assertEquals(ButtonMapping.default, ButtonMapping.parse(null))
++		assertEquals(ButtonMapping.default, ButtonMapping.parse("garbage"))
++	}
++
++	@Test fun axisLayouts()
++	{
++		val z = setOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
++		val rx = setOf(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
++		assertEquals(MotionEvent.AXIS_Z, AxisLayout.detect(z + MotionEvent.AXIS_LTRIGGER, AxisMode.AUTO).rightX)
++		assertEquals(MotionEvent.AXIS_Z, AxisLayout.detect(z, AxisMode.AUTO).rightX)
++		val xinput = AxisLayout.detect(z + rx, AxisMode.AUTO)
++		assertEquals(MotionEvent.AXIS_RX, xinput.rightX)
++		assertEquals(listOf(MotionEvent.AXIS_Z), xinput.l2)
++		assertEquals(MotionEvent.AXIS_Z, AxisLayout.detect(z + rx + MotionEvent.AXIS_GAS, AxisMode.AUTO).rightX)
++		assertEquals(MotionEvent.AXIS_RX, AxisLayout.detect(rx, AxisMode.AUTO).rightX)
++	}
++
++	@Test fun triggerRestingAtMinusOne()
++	{
++		val t = TriggerAxis()
++		assertEquals(0, t.level(0f, -1f, 1f)) // never moved
++		assertEquals(0, t.level(-1f, -1f, 1f))
++		assertEquals(128, t.level(0f, -1f, 1f))
++		assertEquals(255, t.level(1f, -1f, 1f))
++		val plain = TriggerAxis()
++		assertEquals(0, plain.level(0f, 0f, 1f))
++		assertEquals(128, plain.level(0.5f, 0f, 1f))
++	}
++
++	@Test fun accountId()
++	{
++		assertArrayEquals(byteArrayOf(0x15, 0xcd.toByte(), 0x5b, 0x07, 0, 0, 0, 0), PsnAccountIdActivity.accountIdBytes("123456789"))
++	}
++}

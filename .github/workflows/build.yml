@@ -1,0 +1,118 @@
+name: APK 빌드
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CHIAKI_COMMIT: 75b46121e5dc667fad7de253c823a439a94b1316
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 1. 원본 (수정 없음)
+            kind: original
+          - name: 2. X5 Lite 버전
+            kind: x5lite
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: chiaki-ng 원본 받기
+        run: |
+          git init -q src && cd src
+          git remote add origin https://github.com/chiaki-ng/chiaki-ng
+          git fetch -q --depth 1 origin "$CHIAKI_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1 \
+            third-party/nanopb third-party/jerasure third-party/gf-complete third-party/curl
+
+      - name: 수정 내용 적용
+        if: matrix.kind == 'x5lite'
+        run: cd src && git apply --index ../patches/x5lite.patch && git status --short
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: 빌드 도구 설치
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q protobuf-compiler python3-protobuf
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDK" --licenses > /dev/null || true
+          "$SDK" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
+
+      - name: 원본 APK 빌드
+        if: matrix.kind == 'original'
+        working-directory: src/android
+        run: |
+          ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx4g -Pandroid.injected.build.abi=arm64-v8a :app:assembleDebug
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$(find app/build -name '*.apk' | head -n 1)" "$GITHUB_WORKSPACE/out/chiaki-original-debug.apk"
+
+      - name: 서명 준비
+        if: matrix.kind == 'x5lite'
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PW: ${{ secrets.KEYSTORE_PW }}
+        run: |
+          STORE="$RUNNER_TEMP/x5lite.keystore"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PW" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$STORE"
+          else
+            echo "::warning::고정 서명 키가 없어 임시 키로 서명합니다. 다음 버전을 설치하려면 앱을 먼저 지워야 합니다."
+            KEYSTORE_PW="$(openssl rand -hex 16)"
+            echo "::add-mask::$KEYSTORE_PW"
+            keytool -genkeypair -keystore "$STORE" -storepass "$KEYSTORE_PW" -keypass "$KEYSTORE_PW" \
+              -alias x5lite -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=X5 Lite Remote"
+          fi
+          {
+            echo "chiakiKeystore=$STORE"
+            echo "chiakiKeystorePW=$KEYSTORE_PW"
+            echo "chiakiKeyAlias=x5lite"
+            echo "chiakiKeyPW=$KEYSTORE_PW"
+          } > src/android/local.properties
+
+      - name: X5 Lite 테스트와 APK 빌드
+        if: matrix.kind == 'x5lite'
+        working-directory: src/android
+        run: |
+          ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx4g :app:testDebugUnitTest --tests 'com.metallic.chiaki.input.*' --tests 'com.metallic.chiaki.lib.*' :app:assembleRelease
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/X5Lite-Remote-1.0.0.apk"
+
+      - name: 결과 검사
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in out/*.apk; do
+            "$BT/apksigner" verify --print-certs "$apk"
+            "$BT/aapt2" dump badging "$apk" | grep -E "^package|uses-permission|native-code|targetSdk"
+            sha256sum "$apk"
+          done
+          if [ "${{ matrix.kind }}" = x5lite ]; then
+            "$BT/aapt2" dump badging out/X5Lite-Remote-1.0.0.apk | grep -q "native-code: 'arm64-v8a'$"
+            unzip -l out/X5Lite-Remote-1.0.0.apk | grep -q liboboe.so
+          fi
+
+      - name: 소스 묶기
+        if: matrix.kind == 'x5lite'
+        run: |
+          rm -f src/android/local.properties
+          git -C src diff --cached --stat
+          tar --exclude=.git --exclude=./android/build --exclude=./android/app/build --exclude=./android/app/.cxx --exclude=./android/.gradle -czf out/X5Lite-Remote-1.0.0-source.tar.gz -C src .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.kind == 'x5lite' && 'X5Lite-Remote' || 'chiaki-original' }}
+          path: out/
+          if-no-files-found: error
