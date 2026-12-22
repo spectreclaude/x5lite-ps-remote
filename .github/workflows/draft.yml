@@ -1,0 +1,24 @@
+name: APK 옮기기 (비공개 초안)
+
+# 이미 빌드된 결과를 저장소 주인만 볼 수 있는 초안 릴리스로 옮깁니다.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: APK 빌드 실행 번호
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n X5Lite-Remote -D out
+          gh release create v1.0.0 -R "$GITHUB_REPOSITORY" --draft --title "X5 Lite 리모트 1.0.0" --notes "빌드 $RUN_ID" out/*
